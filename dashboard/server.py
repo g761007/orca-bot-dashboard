@@ -143,6 +143,12 @@ def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH):
     return Handler
 
 
+class Server(ThreadingHTTPServer):
+    # Connections that may wait to be accepted. With the default of 5, some
+    # requests are refused as soon as two tabs load at once.
+    request_queue_size = 128
+
+
 def pick_port(preferred):
     """Use the requested port; with none, try 8770 and fall back to a free one."""
     if preferred:
@@ -170,7 +176,7 @@ def serve(db_path, port=None, log=print):
     elif not project_map.names:
         log("沒有專案對照檔，專案先依 PR 的 repo 名稱判斷。要自訂名稱：cp projects.example.ini projects.ini 再修改")
     port = pick_port(port)
-    httpd = ThreadingHTTPServer((HOST, port), make_handler(db_path, log))
+    httpd = Server((HOST, port), make_handler(db_path, log))
     stop = threading.Event()
     threading.Thread(target=periodic_sync, args=(db_path, log, stop), daemon=True).start()
     log("Dashboard: http://%s:%d/  （pid %d，Ctrl+C 停止）" % (HOST, port, os.getpid()))
