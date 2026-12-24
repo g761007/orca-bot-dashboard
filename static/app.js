@@ -133,7 +133,11 @@ async function loadView() {
   state.zone = knownZone(state.view.zone);
   assignFaces(state.view.bots);
   render();
-  loadPictures(state.view.pictures).then((news) => { if (news) render(); });
+  loadPictures(state.view.pictures).then((news) => {
+    if (!news) return;
+    render();
+    if (dialog.open) $("itemface").innerHTML = face(itemBot, 36); // opened by its address, before the pictures
+  });
 }
 
 // What is on the page stays; it is older, not wrong.
@@ -513,7 +517,7 @@ function renderItemBody(c) {
   body.append(section(`留言（${comments.length}）`, comments.length ? cl : missing(partial ? `沒有留言，或${GONE}` : "沒有留言")));
 }
 
-let itemRequests = 0;
+let itemRequests = 0, itemBot = "";
 async function openItem(n) {
   const r = state.view?.items.find((x) => x.number === n);
   if (!r) return;
@@ -521,7 +525,8 @@ async function openItem(n) {
   if (!dialog.open) { lastFocus = document.activeElement; dialog.showModal(); }
   history.replaceState(null, "", `#item-${n}`);
   $("itemnum").textContent = `#${n}`;
-  $("itemface").innerHTML = face(r.bot, 36);
+  itemBot = r.bot;
+  $("itemface").innerHTML = face(itemBot, 36);
   $("itemstatus").innerHTML = pill(r.status);
   $("itemtitle").textContent = r.title;
   const closed = r.closed_at == null ? (r.open ? "—" : "未知") : fmtDateTime(r.closed_at);

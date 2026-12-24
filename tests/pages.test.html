@@ -37,7 +37,7 @@ let answerAtOnce = null; // set while a test does not care about the order
 window.fetch = (url, options = {}) => new Promise((resolve, reject) => {
   const request = {
     url: String(url), query: new URL(url, "http://x").searchParams, done: false,
-    ok(body, status = 200) { this.done = true; resolve(new Response(typeof body === "string" ? body : JSON.stringify(body), { status })); },
+    ok(body, status = 200) { this.done = true; resolve(new Response(typeof body === "string" || body instanceof Blob ? body : JSON.stringify(body), { status })); },
     fail() { this.done = true; reject(new TypeError("no connection")); },
   };
   options.signal?.addEventListener("abort", () => { request.done = true; reject(options.signal.reason); });
@@ -69,17 +69,22 @@ const STATUSES = ["needs_you", "waiting", "in_progress", "planned"];
 const none = (value) => Object.fromEntries([...STATUSES, "closed"].map((s) => [s, value]));
 const item = (number, project) => ({ number, title: `Item ${number}`, bot: "Nova", project, projects: [project], status: "planned", open: true,
   created_at: NOW - HOUR, last_activity_at: NOW - HOUR, status_since: NOW - HOUR, closed_at: null, prs: [], stalled: false });
-function view({ kind = "month", anchor = "2026-12-24", current = true, items = [item(1, "Acorn"), item(2, "Birch")], bots = ["Nova"] } = {}) {
+function view({ kind = "month", anchor = "2026-12-24", current = true, items = [item(1, "Acorn"), item(2, "Birch")], bots = ["Nova"],
+  needs = 0, waits = 0, sync = {}, pictures = [] } = {}) {
+  const extra = (status, count, from) => Array.from({ length: count }, (_, i) => ({ ...item(from + i, "Acorn"), status }));
+  items = [...items, ...extra("needs_you", needs, 11), ...extra("waiting", waits, 21)];
+  const numbers = (status) => items.filter((i) => i.status === status).map((i) => i.number);
   const cells = Object.fromEntries([...STATUSES, "done", "canceled"].map((s) => [s, 0]));
   return {
-    now: NOW, zone: "UTC", bots, items, pictures: [], project_error: null, project_file_missing: false,
+    now: NOW, zone: "UTC", bots, items, pictures, project_error: null, project_file_missing: false,
     period: { kind, anchor, label: `${kind} ${anchor}`, start: 0, end: 1, prev: "2026-11-01", next: current ? null : "2026-12-01", is_current: current },
-    counts: { ...cells, planned: items.length, open_total: items.length, unknown_open: 0, created: 0 },
-    bot_matrix: [], project_matrix: [], priority: { needs_you: [], waiting: [] },
+    counts: { ...cells, planned: items.length - needs - waits, needs_you: needs, waiting: waits, open_total: items.length, unknown_open: 0, created: 0 },
+    bot_matrix: [], project_matrix: [], priority: { needs_you: numbers("needs_you").map((number) => ({ number, title: `Item ${number}`, question: "A or B?", questions: 1 })),
+      waiting: numbers("waiting").map((number) => ({ number, title: `Item ${number}`, note: "for C", overdue: false })) },
     attention: { stalled: { count: 0, max_age: null, days: 3 }, undelivered: { count: 0, rows: [] } },
     trend: { buckets: [{ label: "2026/12", covered: true, future: false, opened: {}, closed: {} }] },
     week: { days: DAYS, entered: none(Array(7).fill(bots.length ? 0 : null)), activity: Object.fromEntries(bots.map((b) => [b, Array(7).fill(0)])) },
-    sync: { last_ok_at: NOW, last_attempt_at: NOW, last_error: null, syncing: false },
+    sync: { last_ok_at: NOW, last_attempt_at: NOW, last_error: null, syncing: false, ...sync },
   };
 }
 const cell = (items = []) => ({ count: items.length, more: 0, items });
@@ -111,6 +116,7 @@ async function check(name, fn) {
 // A page as it is after loading, on the given tab, with nothing on its way.
 async function start(tab, project = "") {
   requests.length = 0; timers.length = 0;
+  facePictures.clear(); askedPictures.clear();
   Object.assign(state, { tab, boardProject: project, view: null, wall: null, board: null, kind: "month", trend: "months6", anchor: null,
     bot: "", project: "", status: "open", cond: null, wallBot: "", wallClosed: "7" });
   answerAtOnce = everything;
@@ -251,6 +257,37 @@ async function start(tab, project = "") {
     const before = text("listcount");
     loadView(); await wait(); open_("/api/view")[0].ok(view({ items: [item(1, "Acorn"), item(2, "Cedar")] })); await wait();
     return same([before, text("listcount"), document.getElementById("fproject").value, state.project], ["1", "2", "", ""]);
+  });
+
+  // ---- the own picture in an item window that was open before the pictures arrived
+  const canvas = document.createElement("canvas"); canvas.width = canvas.height = 4;
+  const picture = await new Promise((done) => canvas.toBlob(done, "image/png"));
+  const shown = () => [document.querySelector("#itemface img") ? "picture" : "drawn", document.getElementById("itemmeta").textContent.split(" ")[0]];
+  const until = async (test) => { for (let i = 0; i < 200 && !test(); i++) await wait(); };
+  const team = [item(1, "Acorn"), { ...item(2, "Acorn"), bot: "Atlas" }];
+  async function openBefore(number, answer) { // as with an address that ends in #item-1
+    await start("overview");
+    loadView(); await wait(); open_("/api/view")[0].ok(view({ items: team, bots: ["Nova", "Atlas"], pictures: ["Nova"] })); await wait();
+    openItem(number); await wait();
+    const before = shown();
+    await answer(open_("/api/avatar")[0]);
+    return [before, shown()];
+  }
+  const arrives = async (r) => { r.ok(picture); await until(() => facePictures.size); await wait(); };
+  await check("item window: the own picture replaces the drawn face when it arrives", async () => {
+    const got = await openBefore(1, arrives); dialog.close(); await wait();
+    return same(got, [["drawn", "Nova"], ["picture", "Nova"]]);
+  });
+  await check("item window: a broken or missing picture leaves the drawn face", async () => {
+    const got = [];
+    for (const answer of [(r) => r.ok(new Blob(["no picture"], { type: "image/png" })), (r) => r.ok({}, 404), (r) => r.fail()]) {
+      got.push((await openBefore(1, async (r) => { answer(r); for (let i = 0; i < 20; i++) await wait(); }))[1][0]); dialog.close(); await wait();
+    }
+    return same(got, ["drawn", "drawn", "drawn"]);
+  });
+  await check("item window: the picture of one bot never shows in the window of another", async () => {
+    const got = await openBefore(1, async (r) => { openItem(2); await wait(); await arrives(r); }); dialog.close(); await wait();
+    return same(got, [["drawn", "Nova"], ["drawn", "Atlas"]]);
   });
 
   const fails = results.filter((r) => r.bad);
