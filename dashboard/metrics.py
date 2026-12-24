@@ -151,14 +151,17 @@ def missing_items(items):
 
 
 def missing_history(items, events):
-    """The same for stored items whose earlier events are not here."""
+    """The same for stored items of which some events are not here, or have no time."""
     spans = []
     for it in items:
-        evs = events.get(it["number"])
-        if not evs or not it.get("events_complete"):
-            spans.append((it.get("created_at") or 0, math.inf))
-        elif evs[0].get("kind") != "made":
-            spans.append((it.get("created_at") or 0, evs[0]["at"]))
+        evs, created = events.get(it["number"]) or [], it.get("created_at") or 0
+        if not evs or any(e.get("at") is None for e in evs):
+            spans.append((created, math.inf))
+            continue
+        if evs[0].get("kind") != "made":  # Orca had removed the earlier ones
+            spans.append((created, evs[0]["at"]))
+        if not it.get("events_complete"):  # the later ones could not be read yet
+            spans.append((evs[-1]["at"], math.inf))
     return spans
 
 

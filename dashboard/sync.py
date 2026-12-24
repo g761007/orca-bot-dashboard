@@ -11,6 +11,8 @@ from .orca_cli import OrcaCli, OrcaError
 from .privacy import mask_text, pr_ref_parts, pr_url
 
 OWNER_LABEL = "擁有者"
+RETRY_ALWAYS_MS = 2 * 3600000
+RETRY_EVERY = 8  # rounds, about two hours
 
 _lock = threading.Lock()
 
@@ -178,7 +180,18 @@ def parse_message(raw, chat_bots, bot_names):
 
 
 def _fetch_events(cli, number, after, bots_by_id):
-    return number, [parse_event(e, bots_by_id) for e in cli.events(number, after=after)]
+    return [parse_event(e, bots_by_id) for e in cli.events(number, after=after)]
+
+
+def _try_again(state, raw, now, round_number):
+    """Whether to read an item again that could not be read completely the last time.
+
+    In every round for two hours after it changed or was first seen, because
+    most trouble is short. After that in every eighth round, because some
+    items may never work.
+    """
+    fresh = max(state["first_seen"], raw.get("lastActivityAt") or 0)
+    return now - fresh < RETRY_ALWAYS_MS or round_number % RETRY_EVERY == 0
 
 
 def run_sync(db_path, cli=None, log=print, workers=4):
@@ -229,29 +242,34 @@ def _run(db_path, cli, log, workers):
             store.upsert_item(conn, row, started)
             items_seen += 1
             last_id = raw.get("lastEventId")
-            # content_synced=0: never read with text (new item, or a v1 database),
-            # so re-read all events once to backfill comments and notes.
-            if not state or not state["events_complete"] or not state["content_synced"]:
+            new = not state or state["item_last_event_id"] != last_id
+            if state and state["events_complete"] and state["content_synced"]:
+                if new:
+                    need_events.append((row["number"], state["events_cursor"], last_id))
+            # Not everything is here, so read all events. events_complete without
+            # content_synced is a v1 database: comments and notes are filled in once.
+            elif new or state["events_complete"] or _try_again(state, raw, started, sync_id):
                 need_events.append((row["number"], None, last_id))
-            elif state["item_last_event_id"] != last_id:
-                need_events.append((row["number"], state["events_cursor"], last_id))
         conn.commit()
         log("items: %d（需要更新事件：%d）" % (items_seen, len(need_events)))
 
-        last_ids = {n: lid for n, _, lid in need_events}
+        incomplete = 0
         with ThreadPoolExecutor(max_workers=workers) as pool:
             futures = [pool.submit(_fetch_events, cli, n, after, bots_by_id) for n, after, _ in need_events]
-            for fut in futures:
+            for (number, _, last_id), fut in zip(need_events, futures):
                 try:
-                    number, evs = fut.result()
-                except OrcaError as e:
-                    errors.append(str(e))
-                    continue
-                events_added += store.insert_events(conn, number, evs)
-                cursor = evs[-1]["event_id"] if evs else None
-                store.mark_events_synced(conn, number, last_ids[number], cursor)
+                    evs = fut.result()
+                except Exception as e:  # one unreadable item must not stop the others
+                    errors.append(str(e) if isinstance(e, OrcaError)
+                                  else "看不懂 orca 回傳的項目 #%d（%s）" % (number, type(e).__name__))
+                    store.mark_events_unread(conn, number, last_id)
+                    incomplete += 1
+                else:
+                    events_added += store.insert_events(conn, number, evs)
+                    cursor = evs[-1]["event_id"] if evs else None
+                    incomplete += not store.mark_events_read(conn, number, last_id, cursor)
                 conn.commit()
-        log("events: 新增 %d" % events_added)
+        log("events: 新增 %d" % events_added + ("（%d 個項目沒讀完整，之後會再試）" % incomplete if incomplete else ""))
 
         for raw in cli.inbox():
             store.upsert_message(conn, parse_message(raw, chat_bots, set(bots)), started)

@@ -111,8 +111,10 @@ def upsert_item(conn, row, now):
            ON CONFLICT(number) DO UPDATE SET bot=excluded.bot, title=excluded.title,
              status=excluded.status, created_at=excluded.created_at,
              updated_at=excluded.updated_at, last_activity_at=excluded.last_activity_at,
-             closed_at=excluded.closed_at, pr_refs=excluded.pr_refs,
-             -- an empty value from Orca never replaces stored content (pruning)
+             closed_at=excluded.closed_at,
+             -- an empty value from Orca never replaces stored content (pruning);
+             -- the pull requests come from the links, so they stay or change together
+             pr_refs=CASE WHEN excluded.links='[]' THEN items.pr_refs ELSE excluded.pr_refs END,
              description=COALESCE(NULLIF(excluded.description, ''), items.description,
                                   excluded.description),
              done_means=COALESCE(NULLIF(excluded.done_means, ''), items.done_means,
@@ -139,7 +141,7 @@ def mask_stored_titles(conn):
 
 def item_sync_state(conn, number):
     r = conn.execute(
-        "SELECT item_last_event_id, events_cursor, events_complete, content_synced "
+        "SELECT item_last_event_id, events_cursor, events_complete, content_synced, first_seen "
         "FROM items WHERE number=?",
         (number,),
     ).fetchone()
@@ -167,12 +169,25 @@ def insert_events(conn, number, events):
     return added
 
 
-def mark_events_synced(conn, number, item_last_event_id, cursor):
+def mark_events_read(conn, number, last_event_id, cursor):
+    """Returns whether the history is complete: the event Orca names as the last one is stored here.
+
+    An answer can be empty or stop early. What it lacks must not pass for a
+    history in which nothing happened.
+    """
+    whole = last_event_id is None or bool(conn.execute(
+        "SELECT 1 FROM events WHERE item_number=? AND event_id=?", (number, last_event_id)).fetchone())
     conn.execute(
         "UPDATE items SET item_last_event_id=?, events_cursor=COALESCE(?, events_cursor), "
-        "events_complete=1, content_synced=1 WHERE number=?",
-        (item_last_event_id, cursor, number),
+        "events_complete=?, content_synced=MAX(content_synced, ?) WHERE number=?",
+        (last_event_id, cursor, whole, whole, number),
     )
+    return whole
+
+
+def mark_events_unread(conn, number, last_event_id):
+    """Orca has something new for this item, but it could not be read. What is stored stays."""
+    conn.execute("UPDATE items SET item_last_event_id=?, events_complete=0 WHERE number=?", (last_event_id, number))
 
 
 def upsert_message(conn, m, now):
