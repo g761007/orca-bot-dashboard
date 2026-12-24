@@ -35,7 +35,7 @@ Counters, the wall, the matrices and stacked groups use 待你處理 → 等待�
 
 ## Pages
 
-**總覽.** 等你決定 shows up to five questions, 等待最久 the three longest waits, and 查看全部 only when there are more. Then one counter per status, the last seven days, undelivered messages with items that had no activity for 72 hours, the two matrices, the trend and the list. Only numbers above zero filter the list; zero is a quiet dash. The period changes new, completed and canceled items and the trend. Open counts always come from the last successful sync.
+**總覽.** 等你決定 shows up to five questions, 等待最久 the three longest waits, and 查看全部 only when there are more. A block with nothing in it is one quiet line without a heading, and the other one takes the full width; the line speaks of now only after a good sync and a good load. Then one counter per status, the last seven days, undelivered messages with items that had no activity for 72 hours, the two matrices, the trend and the list. Only numbers above zero filter the list; zero is a quiet dash. The period changes new, completed and canceled items and the trend. Open counts always come from the last successful sync.
 
 **專案牆.** The headings stay on top. Projects are sorted by decisions, waits that are too long, open items and name, with 未分類 last. A cell shows 3, 4, 3, 3 and 4 items before 還有 N 件, and the title of a closed item takes one line. From 801 to 1120 px the face, 已取消 and the time move above the title; at 800 px and below everything is stacked. Four rows fit into 1440 × 900 with a normal amount of work.
 

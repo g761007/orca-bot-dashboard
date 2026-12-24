@@ -37,7 +37,7 @@ let answerAtOnce = null; // set while a test does not care about the order
 window.fetch = (url, options = {}) => new Promise((resolve, reject) => {
   const request = {
     url: String(url), query: new URL(url, "http://x").searchParams, done: false,
-    ok(body, status = 200) { this.done = true; resolve(new Response(typeof body === "string" ? body : JSON.stringify(body), { status })); },
+    ok(body, status = 200) { this.done = true; resolve(new Response(typeof body === "string" || body instanceof Blob ? body : JSON.stringify(body), { status })); },
     fail() { this.done = true; reject(new TypeError("no connection")); },
   };
   options.signal?.addEventListener("abort", () => { request.done = true; reject(options.signal.reason); });
@@ -69,17 +69,22 @@ const STATUSES = ["needs_you", "waiting", "in_progress", "planned"];
 const none = (value) => Object.fromEntries([...STATUSES, "closed"].map((s) => [s, value]));
 const item = (number, project) => ({ number, title: `Item ${number}`, bot: "Nova", project, projects: [project], status: "planned", open: true,
   created_at: NOW - HOUR, last_activity_at: NOW - HOUR, status_since: NOW - HOUR, closed_at: null, prs: [], stalled: false });
-function view({ kind = "month", anchor = "2026-12-24", current = true, items = [item(1, "Acorn"), item(2, "Birch")], bots = ["Nova"] } = {}) {
+function view({ kind = "month", anchor = "2026-12-24", current = true, items = [item(1, "Acorn"), item(2, "Birch")], bots = ["Nova"],
+  needs = 0, waits = 0, sync = {}, pictures = [] } = {}) {
+  const extra = (status, count, from) => Array.from({ length: count }, (_, i) => ({ ...item(from + i, "Acorn"), status }));
+  items = [...items, ...extra("needs_you", needs, 11), ...extra("waiting", waits, 21)];
+  const numbers = (status) => items.filter((i) => i.status === status).map((i) => i.number);
   const cells = Object.fromEntries([...STATUSES, "done", "canceled"].map((s) => [s, 0]));
   return {
-    now: NOW, zone: "UTC", bots, items, pictures: [], project_error: null, project_file_missing: false,
+    now: NOW, zone: "UTC", bots, items, pictures, project_error: null, project_file_missing: false,
     period: { kind, anchor, label: `${kind} ${anchor}`, start: 0, end: 1, prev: "2026-11-01", next: current ? null : "2026-12-01", is_current: current },
-    counts: { ...cells, planned: items.length, open_total: items.length, unknown_open: 0, created: 0 },
-    bot_matrix: [], project_matrix: [], priority: { needs_you: [], waiting: [] },
+    counts: { ...cells, planned: items.length - needs - waits, needs_you: needs, waiting: waits, open_total: items.length, unknown_open: 0, created: 0 },
+    bot_matrix: [], project_matrix: [], priority: { needs_you: numbers("needs_you").map((number) => ({ number, title: `Item ${number}`, question: "A or B?", questions: 1 })),
+      waiting: numbers("waiting").map((number) => ({ number, title: `Item ${number}`, note: "for C", overdue: false })) },
     attention: { stalled: { count: 0, max_age: null, days: 3 }, undelivered: { count: 0, rows: [] } },
     trend: { buckets: [{ label: "2026/12", covered: true, future: false, opened: {}, closed: {} }] },
     week: { days: DAYS, entered: none(Array(7).fill(bots.length ? 0 : null)), activity: Object.fromEntries(bots.map((b) => [b, Array(7).fill(0)])) },
-    sync: { last_ok_at: NOW, last_attempt_at: NOW, last_error: null, syncing: false },
+    sync: { last_ok_at: NOW, last_attempt_at: NOW, last_error: null, syncing: false, ...sync },
   };
 }
 const cell = (items = []) => ({ count: items.length, more: 0, items });
@@ -111,6 +116,7 @@ async function check(name, fn) {
 // A page as it is after loading, on the given tab, with nothing on its way.
 async function start(tab, project = "") {
   requests.length = 0; timers.length = 0;
+  facePictures.clear(); askedPictures.clear();
   Object.assign(state, { tab, boardProject: project, view: null, wall: null, board: null, kind: "month", trend: "months6", anchor: null,
     bot: "", project: "", status: "open", cond: null, wallBot: "", wallClosed: "7" });
   answerAtOnce = everything;
@@ -251,6 +257,108 @@ async function start(tab, project = "") {
     const before = text("listcount");
     loadView(); await wait(); open_("/api/view")[0].ok(view({ items: [item(1, "Acorn"), item(2, "Cedar")] })); await wait();
     return same([before, text("listcount"), document.getElementById("fproject").value, state.project], ["1", "2", "", ""]);
+  });
+
+  // ---- the own picture in an item window that was open before the pictures arrived
+  const canvas = document.createElement("canvas"); canvas.width = canvas.height = 4;
+  const picture = await new Promise((done) => canvas.toBlob(done, "image/png"));
+  const shown = () => [document.querySelector("#itemface img") ? "picture" : "drawn", document.getElementById("itemmeta").textContent.split(" ")[0]];
+  const until = async (test) => { for (let i = 0; i < 200 && !test(); i++) await wait(); };
+  const team = [item(1, "Acorn"), { ...item(2, "Acorn"), bot: "Atlas" }];
+  async function openBefore(number, answer) { // as with an address that ends in #item-1
+    await start("overview");
+    loadView(); await wait(); open_("/api/view")[0].ok(view({ items: team, bots: ["Nova", "Atlas"], pictures: ["Nova"] })); await wait();
+    openItem(number); await wait();
+    const before = shown();
+    await answer(open_("/api/avatar")[0]);
+    return [before, shown()];
+  }
+  const arrives = async (r) => { r.ok(picture); await until(() => facePictures.size); await wait(); };
+  await check("item window: the own picture replaces the drawn face when it arrives", async () => {
+    const got = await openBefore(1, arrives); dialog.close(); await wait();
+    return same(got, [["drawn", "Nova"], ["picture", "Nova"]]);
+  });
+  await check("item window: a broken or missing picture leaves the drawn face", async () => {
+    const got = [];
+    for (const answer of [(r) => r.ok(new Blob(["no picture"], { type: "image/png" })), (r) => r.ok({}, 404), (r) => r.fail()]) {
+      got.push((await openBefore(1, async (r) => { answer(r); for (let i = 0; i < 20; i++) await wait(); }))[1][0]); dialog.close(); await wait();
+    }
+    return same(got, ["drawn", "drawn", "drawn"]);
+  });
+  await check("item window: the picture of one bot never shows in the window of another", async () => {
+    const got = await openBefore(1, async (r) => { openItem(2); await wait(); await arrives(r); }); dialog.close(); await wait();
+    return same(got, [["drawn", "Nova"], ["drawn", "Atlas"]]);
+  });
+
+  // ---- nothing to decide, nothing waiting
+  const priority = document.getElementById("priority");
+  const parts_ = () => [...priority.children].map((el) => (el.querySelector("h2") ? `${el.querySelector("h2").firstChild.nextSibling.textContent}: ${el.querySelectorAll(".ticket").length}` : el.textContent));
+  const refresh = async (options) => { loadView(); await wait(); open_("/api/view")[0].ok(view(options)); await wait(); return parts_(); };
+  await check("an empty block is one line without a heading, a filled one stays as it is", async () => {
+    await start("overview");
+    return same([await refresh({ needs: 2, waits: 1 }), await refresh({ waits: 1 }), await refresh({ needs: 1 }), await refresh({})],
+      [["等你決定: 2", "等待最久: 1"], ["現在沒有等你決定的事。", "等待最久: 1"], ["等你決定: 1", "現在沒有等待中的工作。"], ["現在沒有等你決定的事。", "現在沒有等待中的工作。"]]);
+  });
+  await check("after a failed sync or a failed load the line does not speak of now", async () => {
+    await start("overview");
+    const got = [await refresh({ sync: { last_error: "x" } }), await refresh({})];
+    loadView(); await wait(); open_("/api/view")[0].fail(); await wait();
+    got.push(parts_(), await refresh({}));
+    const old = ["最後一次同步時沒有等你決定的事。", "最後一次同步時沒有等待中的工作。"], now = ["現在沒有等你決定的事。", "現在沒有等待中的工作。"];
+    return same(got, [old, now, old, now]);
+  });
+  await check("without any good sync the line says that nobody knows, and without any data there is none", async () => {
+    await start("overview");
+    const got = await refresh({ sync: { last_ok_at: null } });
+    await refresh({ items: [], bots: [], sync: { last_ok_at: null } });
+    return same([got, document.getElementById("overview").hidden], [["還不知道有沒有等你決定的事。", "還不知道有沒有等待中的工作。"], true]);
+  });
+
+  // ---- a block that appears or goes must not move what is read
+  const overview = document.getElementById("overview"), list = document.getElementById("list");
+  const stage = byId("stage");
+  overview.append(priority, document.getElementById("counters"), list);
+  overview.style.overflowAnchor = "none"; // as in style.css: some browsers would move the page by themselves
+  list.style.height = "4000px"; list.tabIndex = -1; list.dataset.fk = "the list";
+  const top_ = (el) => Math.round(el.getBoundingClientRect().top);
+  const card = (n) => document.querySelector(`[data-fk="priority|${n}"]`);
+  const near = (is, was) => (Math.abs(is - was) <= 1 ? "" : `moved from ${was} to ${is}`); // a browser may scroll by whole pixels only
+  for (const [name, before, after] of [["appear", { waits: 1 }, { needs: 3, waits: 1 }], ["go", { needs: 3, waits: 1 }, { waits: 1 }], ["both go", { needs: 2, waits: 2 }, {}]]) {
+    await check(`decisions ${name} while the list is read: the list and the focus stay`, async () => {
+      await start("overview"); stage.hidden = false;
+      await refresh(before); scrollTo(0, 0); scrollBy(0, top_(list) + 300); list.focus({ preventScroll: true });
+      const was = top_(list), height = priority.offsetHeight;
+      await refresh(after);
+      const is = top_(list), focus = document.activeElement === list, moved = priority.offsetHeight !== height;
+      stage.hidden = true;
+      return (moved ? "" : "nothing changed above") || near(is, was) || same(focus, true);
+    });
+  }
+  await check("a waiting item that is read stays when decisions appear above it", async () => {
+    await start("overview"); stage.hidden = false;
+    await refresh({ waits: 2 }); scrollTo(0, 0); scrollBy(0, top_(card(21)) - 5); card(21).focus({ preventScroll: true });
+    const was = top_(card(21));
+    await refresh({ needs: 3, waits: 2 });
+    const is = top_(card(21)), focus = document.activeElement === card(21);
+    stage.hidden = true;
+    return near(is, was) || same(focus, true);
+  });
+  await check("at the very top the block simply appears", async () => {
+    await start("overview"); stage.hidden = false;
+    await refresh({}); scrollTo(0, 0);
+    await refresh({ needs: 3 });
+    const got = scrollY;
+    stage.hidden = true;
+    return same(got, 0);
+  });
+  await check("when the card with the focus goes, the focus is not lost", async () => {
+    await start("overview"); stage.hidden = false;
+    document.getElementById("pagetitle").tabIndex = -1;
+    await refresh({ needs: 1 }); card(11).focus();
+    await refresh({});
+    const got = document.activeElement.id;
+    stage.hidden = true;
+    return same(got, "pagetitle");
   });
 
   const fails = results.filter((r) => r.bad);

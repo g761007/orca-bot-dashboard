@@ -22,6 +22,7 @@ const state = {
   sort: { key: "last_activity_at", dir: 1 }, page: 0, projAll: false,
   tab: tabFromPath(), wall: null, wallBot: "", wallClosed: "7",
   boardProject: projectFromUrl(), board: null,
+  unread: false, // the last load failed, so the page shows an older answer
   zone: undefined, // the server's time zone; undefined means the browser's own
 };
 
@@ -131,16 +132,47 @@ async function loadView() {
   state.view = view;
   if (view.period.is_current) state.anchor = null; // so that an open tab follows today
   state.zone = knownZone(state.view.zone);
+  state.unread = false;
   assignFaces(state.view.bots);
-  render();
-  loadPictures(state.view.pictures).then((news) => { if (news) render(); });
+  redraw(render);
+  loadPictures(state.view.pictures).then((news) => {
+    if (!news) return;
+    redraw(render);
+    if (dialog.open) $("itemface").innerHTML = face(itemBot, 36); // opened by its address, before the pictures
+  });
+}
+
+// After an answer of the server something above may appear or go. What stands at the top of the
+// window stays there, except at the very top of the page. The focus stays, or goes to the title
+// when its element is gone.
+function redraw(draw) {
+  const focused = document.activeElement !== document.body, move = keepPlace();
+  draw();
+  move();
+  if (focused && document.activeElement === document.body) $("pagetitle").focus({ preventScroll: true });
+}
+
+function keepPlace() {
+  const top = (el) => el.getBoundingClientRect().top, cards = () => [...$("priority").querySelectorAll("[data-fk]")];
+  const part = scrollY > 0 && [...$("overview").children].find((el) => el.id !== "priority" && el.getBoundingClientRect().bottom > 0);
+  if (!part) return () => {};
+  // The first card still on the screen, or else the part below the cards, which stays and is only filled anew.
+  const marks = cards().filter((el) => top(el) >= 0).map((el) => [el.dataset.fk, top(el)]), before = top(part);
+  return () => {
+    const now = new Map(cards().map((el) => [el.dataset.fk, el])), mark = marks.find(([fk]) => now.has(fk));
+    scrollBy(0, mark ? top(now.get(mark[0])) - mark[1] : top(part) - before);
+  };
 }
 
 // What is on the page stays; it is older, not wrong.
 function loadFailed(message) {
-  if (state.tab !== "overview" && !state[state.tab]) $(state.tab).innerHTML = ""; // no longer 正在載入…
-  if (state.view) renderSyncLine(false); else $("syncline").textContent = "";
-  setBanner("banner", esc(message), "error");
+  state.unread = true;
+  redraw(() => {
+    if (state.tab !== "overview" && !state[state.tab]) $(state.tab).innerHTML = ""; // no longer 正在載入…
+    if (state.view) renderSyncLine(false); else $("syncline").textContent = "";
+    setBanner("banner", esc(message), "error");
+    if (state.view && state.tab === "overview") keepFocus(renderPriority);
+  });
 }
 
 async function syncNow() {
@@ -200,23 +232,26 @@ function renderSyncLine(syncing) {
 // What needs the owner: the questions as they were asked, then the longest waits.
 function renderPriority() {
   const v = state.view, items = new Map(v.items.map((r) => [r.number, r]));
-  const group = (status, { sign, title, count, card, empty }) => {
+  // Only a new answer about a good sync may speak of now.
+  const none = !v.sync.last_ok_at ? "還不知道有沒有" : v.sync.last_error || state.unread ? "最後一次同步時沒有" : "現在沒有";
+  const group = (status, { sign, title, count, card, what }) => {
     const rows = v.priority[status], total = v.counts[status];
+    if (!total) return `<p class="nothing">${none}${what}。</p>`;
     return `<article class="group ${status}"><h2><i class="sign st-${status}" aria-hidden="true">${sign}</i>${title}<small>${count(rows.length, total)}</small></h2>` +
       rows.map((p) => {
         const r = items.get(p.number);
         return ticket({ number: r.number, bot: r.bot, status, since: r.status_since, overdue: p.overdue }, {
           fk: `priority|${r.number}`, now: v.now, tip: `#${r.number} ${r.title}`, size: 36, decision: true, ...card(p, [esc(r.bot), esc(r.project)]),
         });
-      }).join("") + (total ? "" : `<p class="hint">${empty}</p>`) +
+      }).join("") +
       (total > rows.length ? `<button class="btn" data-act="oldest:${status}" data-fk="all|${status}">查看全部 →</button>` : "") + "</article>";
   };
   $("priority").innerHTML = group("needs_you", {
-    sign: "!", title: "等你決定", empty: "現在沒有等你決定的事。",
+    sign: "!", title: "等你決定", what: "等你決定的事",
     count: (shown, total) => (total > shown ? `前 ${shown} 件 · 共 ${total} 件` : `共 ${total} 件`),
     card: (p, by) => ({ text: p.question || p.title, by: p.questions > 1 ? [...by, `共 ${p.questions} 題`] : by }),
   }) + group("waiting", {
-    sign: "Ⅱ", title: "等待最久", empty: "現在沒有等待中的工作。",
+    sign: "Ⅱ", title: "等待最久", what: "等待中的工作",
     count: (shown, total) => (total > shown ? `前 ${shown} 件 · 等待中共 ${total} 件` : `等待中共 ${total} 件`),
     card: (p, by) => ({ text: p.title, by, sub: esc(p.note || noWaitingNote(p.note)) }),
   });
@@ -513,7 +548,7 @@ function renderItemBody(c) {
   body.append(section(`留言（${comments.length}）`, comments.length ? cl : missing(partial ? `沒有留言，或${GONE}` : "沒有留言")));
 }
 
-let itemRequests = 0;
+let itemRequests = 0, itemBot = "";
 async function openItem(n) {
   const r = state.view?.items.find((x) => x.number === n);
   if (!r) return;
@@ -521,7 +556,8 @@ async function openItem(n) {
   if (!dialog.open) { lastFocus = document.activeElement; dialog.showModal(); }
   history.replaceState(null, "", `#item-${n}`);
   $("itemnum").textContent = `#${n}`;
-  $("itemface").innerHTML = face(r.bot, 36);
+  itemBot = r.bot;
+  $("itemface").innerHTML = face(itemBot, 36);
   $("itemstatus").innerHTML = pill(r.status);
   $("itemtitle").textContent = r.title;
   const closed = r.closed_at == null ? (r.open ? "—" : "未知") : fmtDateTime(r.closed_at);

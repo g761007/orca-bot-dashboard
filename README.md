@@ -2,6 +2,8 @@
 
 **One local page that shows what all your [Orca](https://github.com/stablyai/orca) bots are working on.**
 
+*Unofficial project; not made, endorsed by or affiliated with the Orca project.*
+
 English · [繁體中文](README.zh-TW.md)
 
 <picture>
@@ -10,8 +12,6 @@ English · [繁體中文](README.zh-TW.md)
 </picture>
 
 It collects the work items of every Orca bot on your computer into one list and shows what waits for you, what has stalled, and what was finished. It only reads from Orca, and the data stays on your computer.
-
-*Unofficial project; not made, endorsed by or affiliated with the Orca project.*
 
 - The interface is in **Traditional Chinese only** for now. This page gives the labels you need.
 - Days, weeks, months and all times follow the **time zone of your computer**.
@@ -41,7 +41,7 @@ Open the address it prints, normally <http://127.0.0.1:8770/>. The first sync re
 |---|---|
 | `make start` | Syncs once, then serves the pages and prints the address |
 | `make serve` | Serves without syncing first (opening a page still syncs) |
-| `make sync` | Syncs once and exits; exit code 1 when it failed |
+| `make sync` | Syncs once and exits; the exit code is not 0 when it failed |
 | `make test` | Runs the unit tests, with invented data only |
 | `make help` | Lists the commands and variables |
 
