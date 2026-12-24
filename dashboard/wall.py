@@ -1,6 +1,6 @@
 """Project wall: one lane per project, open items by status plus closed ones."""
 from .metrics import CLOSED_STATUSES, DAY_MS, OPEN_STATUSES, closed_at, days_before_ms, status_since
-from .privacy import mask_text, pr_url
+from .privacy import mask_title, pr_url
 from .projects import UNCATEGORIZED
 
 COLUMNS = ("needs_you", "in_progress", "waiting", "planned", "closed")
@@ -60,7 +60,7 @@ def build_wall(data, now_ms, project_map, closed="7", bot=None):
         if bot and item_bot != bot:
             continue
         evs = data["events"].get(it["number"], [])
-        status, title = it.get("status"), mask_text(it.get("title"))
+        status, title = it.get("status"), mask_title(it.get("title"))
         is_closed = status in CLOSED_STATUSES
         if not is_closed and status not in OPEN_STATUSES:
             unknown_open += 1

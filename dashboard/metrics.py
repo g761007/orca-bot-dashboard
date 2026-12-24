@@ -8,7 +8,7 @@ import os
 from bisect import bisect_right
 from datetime import date, datetime, timedelta
 
-from .privacy import mask_text, pr_url
+from .privacy import mask_title, pr_url
 from .projects import UNCATEGORIZED
 
 OPEN_STATUSES = ("planned", "in_progress", "waiting", "needs_you")
@@ -279,7 +279,7 @@ def build_view(data, now_ms, kind="month", anchor=None, trend="period", project_
         projects = project_map.classify(it.get("title"), it.get("pr_refs")) if project_map else [UNCATEGORIZED]
         rows.append({
             "number": it["number"],
-            "title": mask_text(it.get("title")),
+            "title": mask_title(it.get("title")),
             "bot": it.get("bot") or "未知",
             "project": "、".join(projects),  # for display and sorting
             "projects": projects,

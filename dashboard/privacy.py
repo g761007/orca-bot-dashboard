@@ -6,6 +6,7 @@ talks about passwords or tokens must not change. tests/test_privacy.py has
 examples of both.
 """
 import re
+from functools import lru_cache
 
 MASKED = "[已遮蔽]"
 
@@ -117,6 +118,11 @@ def mask_text(text):
     for _, pattern, replacement in RULES:
         s = pattern.sub(replacement, s)
     return s
+
+
+# For titles from the database, which every request needs again. They were masked when they were
+# stored and this only makes sure, so the cache holds nothing secret. Not for texts from Orca.
+mask_title = lru_cache(maxsize=4096)(mask_text)
 
 
 def pr_ref_parts(ref):
