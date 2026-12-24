@@ -290,6 +290,77 @@ async function start(tab, project = "") {
     return same(got, [["drawn", "Nova"], ["drawn", "Atlas"]]);
   });
 
+  // ---- nothing to decide, nothing waiting
+  const priority = document.getElementById("priority");
+  const parts_ = () => [...priority.children].map((el) => (el.querySelector("h2") ? `${el.querySelector("h2").firstChild.nextSibling.textContent}: ${el.querySelectorAll(".ticket").length}` : el.textContent));
+  const refresh = async (options) => { loadView(); await wait(); open_("/api/view")[0].ok(view(options)); await wait(); return parts_(); };
+  await check("an empty block is one line without a heading, a filled one stays as it is", async () => {
+    await start("overview");
+    return same([await refresh({ needs: 2, waits: 1 }), await refresh({ waits: 1 }), await refresh({ needs: 1 }), await refresh({})],
+      [["等你決定: 2", "等待最久: 1"], ["現在沒有等你決定的事。", "等待最久: 1"], ["等你決定: 1", "現在沒有等待中的工作。"], ["現在沒有等你決定的事。", "現在沒有等待中的工作。"]]);
+  });
+  await check("after a failed sync or a failed load the line does not speak of now", async () => {
+    await start("overview");
+    const got = [await refresh({ sync: { last_error: "x" } }), await refresh({})];
+    loadView(); await wait(); open_("/api/view")[0].fail(); await wait();
+    got.push(parts_(), await refresh({}));
+    const old = ["最後一次同步時沒有等你決定的事。", "最後一次同步時沒有等待中的工作。"], now = ["現在沒有等你決定的事。", "現在沒有等待中的工作。"];
+    return same(got, [old, now, old, now]);
+  });
+  await check("without any good sync the line says that nobody knows, and without any data there is none", async () => {
+    await start("overview");
+    const got = await refresh({ sync: { last_ok_at: null } });
+    await refresh({ items: [], bots: [], sync: { last_ok_at: null } });
+    return same([got, document.getElementById("overview").hidden], [["還不知道有沒有等你決定的事。", "還不知道有沒有等待中的工作。"], true]);
+  });
+
+  // ---- a block that appears or goes must not move what is read
+  const overview = document.getElementById("overview"), list = document.getElementById("list");
+  const stage = byId("stage");
+  overview.append(priority, document.getElementById("counters"), list);
+  overview.style.overflowAnchor = "none"; // as in style.css: some browsers would move the page by themselves
+  list.style.height = "4000px"; list.tabIndex = -1; list.dataset.fk = "the list";
+  const top_ = (el) => Math.round(el.getBoundingClientRect().top);
+  const card = (n) => document.querySelector(`[data-fk="priority|${n}"]`);
+  const near = (is, was) => (Math.abs(is - was) <= 1 ? "" : `moved from ${was} to ${is}`); // a browser may scroll by whole pixels only
+  for (const [name, before, after] of [["appear", { waits: 1 }, { needs: 3, waits: 1 }], ["go", { needs: 3, waits: 1 }, { waits: 1 }], ["both go", { needs: 2, waits: 2 }, {}]]) {
+    await check(`decisions ${name} while the list is read: the list and the focus stay`, async () => {
+      await start("overview"); stage.hidden = false;
+      await refresh(before); scrollTo(0, 0); scrollBy(0, top_(list) + 300); list.focus({ preventScroll: true });
+      const was = top_(list), height = priority.offsetHeight;
+      await refresh(after);
+      const is = top_(list), focus = document.activeElement === list, moved = priority.offsetHeight !== height;
+      stage.hidden = true;
+      return (moved ? "" : "nothing changed above") || near(is, was) || same(focus, true);
+    });
+  }
+  await check("a waiting item that is read stays when decisions appear above it", async () => {
+    await start("overview"); stage.hidden = false;
+    await refresh({ waits: 2 }); scrollTo(0, 0); scrollBy(0, top_(card(21)) - 5); card(21).focus({ preventScroll: true });
+    const was = top_(card(21));
+    await refresh({ needs: 3, waits: 2 });
+    const is = top_(card(21)), focus = document.activeElement === card(21);
+    stage.hidden = true;
+    return near(is, was) || same(focus, true);
+  });
+  await check("at the very top the block simply appears", async () => {
+    await start("overview"); stage.hidden = false;
+    await refresh({}); scrollTo(0, 0);
+    await refresh({ needs: 3 });
+    const got = scrollY;
+    stage.hidden = true;
+    return same(got, 0);
+  });
+  await check("when the card with the focus goes, the focus is not lost", async () => {
+    await start("overview"); stage.hidden = false;
+    document.getElementById("pagetitle").tabIndex = -1;
+    await refresh({ needs: 1 }); card(11).focus();
+    await refresh({});
+    const got = document.activeElement.id;
+    stage.hidden = true;
+    return same(got, "pagetitle");
+  });
+
   const fails = results.filter((r) => r.bad);
   byId("out").textContent = results.map((r) => (r.bad ? `FAIL ${r.name}\n     ${r.bad}` : `ok   ${r.name}`)).join("\n");
   document.title = fails.length ? `FAIL ${fails.length}/${results.length}` : `PASS ${results.length}`;
