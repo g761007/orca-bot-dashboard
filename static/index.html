@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orca · 團隊工作總覽</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <svg viewBox="0 0 32 32" aria-hidden="true"><path fill="#80dcd6" d="M1 22Q11 23 16 4Q22 18 31 17Q23 31 1 22"/><path fill="white" d="M2 25Q14 30 30 20Q20 34 2 25"/></svg>
+  <b>Orca</b><span>／　Bot 團隊</span>
+  <span class="push" id="syncline">載入中…</span>
+</header>
+<main>
+  <div id="banner" class="banner" hidden></div>
+  <div id="projectbanner" class="banner error" hidden></div>
+  <section class="top">
+    <a class="crumb" href="/wall" data-nav data-pane="board" hidden>‹ 專案牆</a>
+    <h1 id="pagetitle" tabindex="-1">團隊工作總覽</h1>
+    <nav id="tabs" data-pane="overview wall" aria-label="分頁"><a href="/" data-nav data-tab="overview">總覽</a><a href="/wall" data-nav data-tab="wall">專案牆</a></nav>
+    <small id="botcount" data-pane="overview wall"></small>
+    <nav id="ptabs" data-pane="board" aria-label="切換專案" hidden></nav>
+    <div class="pane" data-pane="wall board" hidden>
+      <div class="controls push">
+        <select id="wbot" aria-label="Bot"></select>
+        <select id="wclosed" aria-label="結案範圍">
+          <option value="7">結案：最近 7 天</option><option value="30">結案：最近 30 天</option><option value="all">結案：全部</option>
+        </select>
+      </div>
+    </div>
+    <div class="pane" data-pane="overview">
+    <nav class="push" id="periodkind" aria-label="期間單位">
+      <button data-kind="day">日</button><button data-kind="week">週</button><button data-kind="month">月</button>
+    </nav>
+    <div class="btn period">
+      <button id="prev" aria-label="上一期">‹</button>
+      <span id="periodlabel"></span>
+      <button id="next" aria-label="下一期">›</button>
+    </div>
+    <button class="btn" id="today">今天</button>
+    </div>
+  </section>
+
+  <div id="wall" class="wall" data-pane="wall" hidden></div>
+  <div id="board" class="board" data-pane="board" hidden></div>
+
+  <div class="pane" data-pane="overview">
+  <div class="stats">
+    <div><small id="opentitle">目前未結案</small><div class="metrics" id="openmetrics"></div></div>
+    <div><small id="periodtitle"></small><div class="metrics" id="periodmetrics"></div></div>
+  </div>
+  <small class="caption">只計入已建立項目（item）的工作；沒有掛在項目上的工作不計入。拆分方式會影響件數，請勿用於績效評比。</small>
+
+  <div class="attention" id="attention"></div>
+  <div class="undelivered" id="undelivered" hidden></div>
+
+  <article class="list" id="list">
+    <div class="row">
+      <h2>工作清單</h2><small id="listcount"></small>
+      <div class="controls push">
+        <span id="condchip" class="chip" hidden></span>
+        <select id="fbot" aria-label="Bot"></select>
+        <select id="fproject" aria-label="專案"></select>
+        <select id="fstatus" aria-label="狀態"></select>
+        <button class="linkbtn" id="clear">清除篩選</button>
+      </div>
+    </div>
+    <div class="tablewrap">
+      <table>
+        <thead><tr>
+          <th data-sort="title">項目名稱</th><th data-sort="bot">Bot</th><th data-sort="project">專案</th>
+          <th data-sort="status">狀態</th><th data-sort="created_at">建立日期</th>
+          <th data-sort="last_activity_at">最後活動</th><th data-sort="status_since">目前狀態已持續</th><th>PR</th>
+        </tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <div class="pages" id="pages"></div>
+  </article>
+
+  <div class="grid">
+    <article>
+      <div class="row"><h2>Bot × 狀態</h2><small class="push" id="botmatrixsub"></small></div>
+      <table class="matrix" id="botmatrix"></table>
+      <div class="notice">點選數字，篩選工作清單。</div>
+    </article>
+    <div class="stack">
+      <article>
+        <div class="row"><h2>專案 × 狀態</h2><small class="push" id="projmatrixsub"></small></div>
+        <table class="matrix" id="projmatrix"></table>
+        <div class="notice">點選數字，篩選工作清單。專案依對照檔判斷，同屬兩個專案的項目兩列都算。</div>
+      </article>
+      <article>
+        <div class="row"><h2>新增與結案</h2>
+          <nav class="push small" id="trendmode" aria-label="趨勢範圍">
+            <button data-trend="period">本期每日</button><button data-trend="weeks8">近 8 週</button><button data-trend="months6">近 6 月</button>
+          </nav>
+        </div>
+        <div class="chart">
+          <small id="trendsub"></small>
+          <div id="chart"></div>
+          <div class="key" id="legend"></div>
+          <details><summary>以表格檢視</summary><div id="trendtable"></div></details>
+        </div>
+      </article>
+    </div>
+  </div>
+
+  <footer id="footer">
+    期間只影響新增、完成與取消。未結案與需要注意顯示最近一次成功同步的狀態。專案依對照檔 projects.ini 判斷。<br>
+    資料由本機服務自 Orca CLI 只讀複製到本機 SQLite，服務執行時每 15 分鐘及開啟頁面時同步；服務停止時不會更新。<br>
+    「未知」表示資料不足以判定（例如狀態歷史不完整、訊息是排隊中還是送達失敗）。點項目可看說明、狀態歷史與留言（已遮蔽本機路徑與內部 ID）；不顯示訊息內文。
+  </footer>
+  </div>
+</main>
+<dialog id="item" aria-labelledby="itemtitle">
+  <div class="dlg">
+    <div class="dhead">
+      <span class="num" id="itemnum"></span>
+      <h2 id="itemtitle"></h2>
+      <button id="itemclose" class="close" aria-label="關閉">×</button>
+    </div>
+    <div class="dmeta" id="itemmeta"></div>
+    <div class="dbody" id="itembody"></div>
+  </div>
+</dialog>
+<script src="/static/markdown.js"></script>
+<script src="/static/wall.js"></script>
+<script src="/static/board.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

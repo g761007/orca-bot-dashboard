@@ -1,0 +1,151 @@
+# Orca Bot Dashboard
+
+**One local page that shows what all your [Orca](https://github.com/stablyai/orca) bots are working on.**
+
+English · [繁體中文](README.zh-TW.md)
+
+![Overview: open items, what needs attention, and the list of items](docs/screenshots/overview.png)
+
+It collects the work items of every Orca bot on your computer into one list and shows what waits for you, what has stalled, and what was finished. It only reads from Orca, and the data stays on your computer.
+
+*Unofficial project; not made, endorsed by or affiliated with the Orca project.*
+
+- The interface is in **Traditional Chinese only** for now. This page gives the labels you need.
+- Dates and periods use **Taipei time (UTC+8)**, whatever the time zone of your computer.
+- Tested with **Orca 1.4.321** on macOS. Other systems were not tested.
+
+## Requirements
+
+- macOS with Orca installed, including the `orca` command, and at least one bot
+- Python 3.9 or later (tests pass on 3.9 and 3.14); nothing to install with pip
+- `make`
+- A current browser
+
+## Install
+
+```sh
+git clone https://github.com/g761007/orca-bot-dashboard.git
+cd orca-bot-dashboard
+make start
+```
+
+Open the address it prints, normally <http://127.0.0.1:8770/>. The first sync reads every item and can take half a minute or more with a few hundred items; later ones read only what changed.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `make start` | Syncs once, then serves the pages and prints the address |
+| `make serve` | Serves without syncing first (opening a page still syncs) |
+| `make sync` | Syncs once and exits; exit code 1 when it failed |
+| `make test` | Runs the unit tests, with invented data only |
+| `make help` | Lists the commands and variables |
+
+While it runs, it syncs every 15 minutes and whenever a page is opened. Stop it with Ctrl+C.
+
+## Settings
+
+Pass them to `make`, for example `make start PORT=9000`.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PORT` | 8770 | Port. Without it, a free port is used when 8770 is taken |
+| `DB` | `data/dashboard.sqlite3` | Database file. Without `make`, set `DASHBOARD_DB` instead |
+| `ORCA_BIN` | found automatically | Path of the `orca` command. Looked for in `PATH`, then in Orca.app in `/Applications` and `~/Applications` |
+| `PYTHON` | `python3` | Python to use |
+
+Without `make`: `python3 -m dashboard start` (or `serve`, `sync`), with `--port` and `--db`.
+
+The `orca` command is called without any `ORCA_*` environment variables, so it answers the same as in a plain terminal, no matter where you start the dashboard.
+
+## Pages
+
+The labels you will see: 已規劃 planned, 進行中 in progress, 等待中 waiting, 待你處理 needs you, 已完成 done, 已取消 canceled, 結案 closed (done or canceled), 未分類 uncategorized, 未知 unknown.
+
+### Overview (總覽), `/`
+
+- **Open items** always show the last successful sync. The **period** (日 day, 週 week, 月 month) only changes what was created, done and canceled, and the chart.
+- **需要注意 (needs attention)** lists items that wait for you, open items without any activity for 72 hours, and messages that were not delivered at the last sync.
+- Click a number to filter the list. Click an item to read its description, definition of done, links, status history and comments. `#item-<number>` in the address opens that item directly.
+- Text is shown with a safe subset of Markdown. HTML stays plain text, and only `http://` and `https://` addresses become links.
+- "未知" (unknown) means the data is not enough to tell. Nothing is estimated.
+- Work without an item is not counted.
+
+### Project wall (專案牆), `/wall`
+
+![Project wall: one row per project, one column per status](docs/screenshots/wall.png)
+
+- One row per project, one column per status. Projects with items that need you come first.
+- A waiting item shows what it waits for, and a red mark after more than 24 hours.
+- Closed items show the last 7 days; you can choose 30 days or all.
+- Projects without open items are at the bottom.
+- Click a project name to open its board. Click an item to read it.
+
+### Project board, `/project?name=<project>`
+
+One project with a column per status. Cards that need you show the question; waiting cards show the reason; other open cards show the first sentence of the latest comment, or of the description. You can bookmark the address. The board is for reading only: cards cannot be moved, and nothing is written to Orca.
+
+Card titles on the wall and the board leave out the project name at the start and, in closing parentheses, some Chinese working terms such as "Draft PR" or "不合併" (do not merge). The full title is in the item window. The terms are in `_WORK` in `dashboard/text.py`.
+
+### Bots
+
+Any bot name works. Twelve names have a fixed colour, and ten of them come first in a fixed order. Every other bot gets a colour computed from its name; the rest follow by name.
+
+## Project mapping
+
+Orca items have no project field. Without any setup, an item belongs to the repository of its pull request, and to 未分類 (uncategorized) when it has none.
+
+To use your own names, copy the example and edit it:
+
+```sh
+cp projects.example.ini projects.ini
+```
+
+```ini
+[專案]
+Acorn = acorn-ios, acorn_web
+Birch = birch-app
+Cedar =
+```
+
+- The first line must be `[專案]`. Left of `=` is the name to show; right of it are other names for the same project, separated by commas.
+- The first match wins: a name before the first colon of the title, then a name anywhere in the title, then the repository of the pull request, then 未分類.
+- When one step finds two projects, the item appears in both. Totals count it once.
+- Latin names ignore case and match whole words only: `Cedar` does not match `Cedarwood`, and `Birch` does not match `birch-app`. Chinese names match anywhere in the title.
+- Save the file and reload the page. No restart or sync is needed, and older items change too.
+- If the file has a mistake, a red message on the page names the line or the name. Until it is fixed, the wall and the board stay empty and the overview puts everything in 未分類.
+
+`projects.ini` is ignored by Git, so your project names stay out of commits.
+
+## Privacy
+
+- **What is stored:** `data/dashboard.sqlite3` holds the bots' names, and for each item its title, description, definition of done, links, pull request references, status history with notes, and comments. For messages between bots it holds only sender, receiver, type and times, never the subject or the text. Images in comments are only counted. It also keeps the time and result of each sync.
+- **Kept on purpose:** nothing is deleted from this file, so items and comments stay readable here after Orca has removed them.
+- **Masked before storing:** home folder names in paths, UUIDs, Orca session and message ids, commit hashes, mail addresses and strings that look like tokens. This works by pattern and can miss something. Project names, repository names and everything else in the text are stored as they are.
+- **It stays on this computer:** the dashboard sends nothing over the network. It runs the local `orca` command with read commands only (`bot list`, `bot chats`, `bot item list`, `bot item show`, `orchestration inbox`), and the pages load nothing from other sites. Links to pull requests open GitHub when you click them.
+- **Who can open it:** it listens on `127.0.0.1` only, so other computers cannot reach it. There is no login: anyone who can use this computer while it runs can read the pages. The file is not encrypted.
+- **How to delete it:** stop the dashboard and delete the `data/` folder (or the file you chose with `DB`, together with the `-wal` and `-shm` files beside it). The next sync only brings back what Orca still has.
+
+`data/` is ignored by Git.
+
+## Tests
+
+```sh
+make test
+```
+
+The unit tests use invented data and never call the real `orca` command. Two more test pages run in a browser: open `tests/markdown.test.html` and `tests/bots.test.html`; each shows `PASS` or `FAIL` in its title. Clicking through the pages is not covered by automatic tests.
+
+## Troubleshooting
+
+- **找不到 orca CLI (`orca` not found):** start it with `make start ORCA_BIN=/path/to/orca`.
+- **最近一次同步失敗 (last sync failed):** usually Orca is not running. The page keeps showing the last good data. Open Orca and reload the page, or run `make sync` to see the message.
+- **專案對照檔 projects.ini 有問題 (problem in projects.ini):** fix the line named in the message, save and reload.
+- **讀不到…的資料 (cannot read the data):** the dashboard is not running, or it was updated but not restarted. Restart it and reload.
+- **找不到專案 (project not found):** the project was renamed or removed in `projects.ini`. Open it again from the wall.
+- **The port is taken:** choose another one with `make start PORT=<port>`.
+- **Start over:** stop the dashboard, delete `data/`, and run `make sync`. What Orca has already removed does not come back.
+
+## License
+
+[MIT](LICENSE)

@@ -1,0 +1,268 @@
+"""Copy Orca items, events and message metadata into the local SQLite store."""
+import hashlib
+import json
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+
+from . import store
+from .orca_cli import OrcaCli, OrcaError
+from .privacy import mask_text, pr_ref_parts, pr_url
+
+OWNER_LABEL = "擁有者"
+
+_lock = threading.Lock()
+
+
+def now_ms():
+    return int(time.time() * 1000)
+
+
+def iso_to_ms(s):
+    if not s:
+        return None
+    try:
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return int(dt.timestamp() * 1000)
+
+
+def _pr_refs(links):
+    refs = []
+    for link in links or []:
+        ref = None
+        if link.get("kind") == "pr":
+            ref = link.get("ref")
+        elif link.get("kind") == "dispatch" and isinstance(link.get("pr"), dict):
+            ref = link["pr"].get("ref")
+        if ref and pr_ref_parts(ref) and ref not in refs:
+            refs.append(ref)
+    return refs
+
+
+def _http_url(s):
+    """Keep a plain http(s) URL only if masking leaves it untouched."""
+    if isinstance(s, str) and s.lower().startswith(("http://", "https://")) and mask_text(s) == s:
+        return s
+    return None
+
+
+def parse_links(links):
+    """Links for the detail view, masked: [{kind, label, url, state}]."""
+    out = []
+    for link in links or []:
+        kind = link.get("kind")
+        pr = link.get("pr") if isinstance(link.get("pr"), dict) else None
+        if kind == "pr":
+            ref = link.get("ref") or ""
+            title = (pr or {}).get("title")
+            label = ref + ("　" + title if title else "")
+            url, state = pr_url(ref), (pr or {}).get("state")
+        elif kind == "dispatch":
+            label = link.get("title") or "dispatch"
+            url = pr_url((pr or {}).get("ref"))
+            state = link.get("state")
+        else:
+            label = link.get("ref") or link.get("title") or kind or ""
+            url, state = _http_url(link.get("ref")), None
+        out.append({"kind": kind, "label": mask_text(label), "url": url,
+                    "state": mask_text(state) if state else None})
+    return out
+
+
+def parse_item(raw):
+    owner = (raw.get("owner") or {}).get("name") or (raw.get("assignee") or {}).get("name")
+    desc, done = raw.get("description"), raw.get("doneMeans")
+    return {
+        "number": int(raw["number"]),
+        "bot": owner,
+        "title": mask_text(raw.get("title")),
+        "status": raw.get("status"),
+        "created_at": raw.get("createdAt"),
+        "updated_at": raw.get("updatedAt"),
+        "last_activity_at": raw.get("lastActivityAt"),
+        "closed_at": raw.get("closedAt"),
+        "pr_refs": _pr_refs(raw.get("links")),
+        # Orca sends null for a field that was never filled in; "" here means
+        # "empty", NULL in the store means "content never synced".
+        "description": mask_text(desc),
+        "done_means": mask_text(done),
+        "links": parse_links(raw.get("links")),
+    }
+
+
+def bot_ids(raw_items):
+    """{botId: bot name} from item owners/assignees, to name comment authors."""
+    out = {}
+    for raw in raw_items:
+        for who in (raw.get("owner"), raw.get("assignee")):
+            if isinstance(who, dict) and who.get("botId") and who.get("name"):
+                out[who["botId"]] = who["name"]
+    return out
+
+
+def _comment_text(data):
+    parts = [data.get("text") or ""]
+    ask = data.get("ask") if isinstance(data.get("ask"), dict) else {}
+    for q in ask.get("questions") or []:
+        if q.get("prompt") and q["prompt"] in parts[0]:
+            continue  # the bot already wrote the question into the comment
+        opts = "／".join(o.get("label", "") for o in q.get("options") or [] if isinstance(o, dict))
+        parts.append("• %s%s" % (q.get("prompt") or "", "（%s）" % opts if opts else ""))
+    if data.get("images"):
+        parts.append("（附圖 %d 張，未保存）" % len(data["images"]))
+    return "\n".join(p for p in parts if p) or None
+
+
+def parse_event(raw, bots_by_id=None):
+    data = raw.get("data") or {}
+    kind = raw.get("kind")
+    actor = raw.get("actor") or {}
+    from_s = to_s = text = None
+    if kind == "status":
+        from_s, to_s = data.get("from"), data.get("to")
+        text = data.get("note")
+    elif kind == "made":
+        to_s = data.get("status")
+    elif kind == "commented":
+        text = _comment_text(data)
+    if actor.get("kind") == "owner":
+        author = OWNER_LABEL
+    else:
+        author = (bots_by_id or {}).get(actor.get("botId")) or actor.get("kind")
+    return {
+        "event_id": raw["id"],
+        "kind": kind,
+        "actor_kind": actor.get("kind"),
+        "at": raw.get("at"),
+        "from_status": from_s,
+        "to_status": to_s,
+        "author": mask_text(author) if author else None,
+        "text": mask_text(text) if text else None,
+    }
+
+
+def _handle_bot(handle, chat_bots):
+    if handle and handle.startswith("orca_session_id:"):
+        return chat_bots.get(handle.split(":", 1)[1])
+    return None
+
+
+def parse_message(raw, chat_bots, bot_names):
+    """Message metadata only. Body and payload text are never kept."""
+    from_bot = _handle_bot(raw.get("from_handle"), chat_bots)
+    if not from_bot:
+        try:
+            payload = json.loads(raw.get("payload") or "{}")
+        except ValueError:
+            payload = {}
+        for key in ("botAnswer", "botRequest"):
+            name = (payload.get(key) or {}).get("from") if isinstance(payload.get(key), dict) else None
+            if name in bot_names:
+                from_bot = name
+                break
+    to_bot = _handle_bot(raw.get("to_handle"), chat_bots)
+    return {
+        "key": hashlib.sha256(str(raw["id"]).encode()).hexdigest()[:24],
+        "type": raw.get("type"),
+        "from_bot": from_bot,
+        "to_bot": to_bot,
+        "created_at": iso_to_ms(raw.get("created_at")),
+        "delivered_at": iso_to_ms(raw.get("delivered_at")),
+        "read": 1 if raw.get("read") else 0,
+    }
+
+
+def _fetch_events(cli, number, after, bots_by_id):
+    return number, [parse_event(e, bots_by_id) for e in cli.events(number, after=after)]
+
+
+def run_sync(db_path, cli=None, log=print, workers=4):
+    """One full sync. Returns (ok, error). Never raises for Orca errors."""
+    if not _lock.acquire(blocking=False):
+        return False, "已有同步在進行"
+    try:
+        return _run(db_path, cli, log, workers)
+    finally:
+        _lock.release()
+
+
+def is_syncing():
+    return _lock.locked()
+
+
+def _run(db_path, cli, log, workers):
+    conn = store.connect(db_path)
+    started = now_ms()
+    sync_id = store.start_sync(conn, started)
+    items_seen = events_added = messages_seen = 0
+    errors = []
+    try:
+        store.mask_stored_titles(conn)
+        conn.commit()
+        cli = cli or OrcaCli()
+        bots = cli.bots()
+        for b in bots:
+            store.upsert_bot(conn, b, started)
+        conn.commit()
+
+        chat_bots = {}
+        for b in bots:
+            try:
+                for c in cli.chats(b):
+                    chat_bots[c["id"]] = b
+            except OrcaError as e:
+                errors.append(str(e))
+
+        raw_items = []
+        for b in bots:
+            raw_items.extend(cli.items(b))
+        bots_by_id = bot_ids(raw_items)
+        need_events = []
+        for raw in raw_items:
+            row = parse_item(raw)
+            state = store.item_sync_state(conn, row["number"])
+            store.upsert_item(conn, row, started)
+            items_seen += 1
+            last_id = raw.get("lastEventId")
+            # content_synced=0: never read with text (new item, or a v1 database),
+            # so re-read all events once to backfill comments and notes.
+            if not state or not state["events_complete"] or not state["content_synced"]:
+                need_events.append((row["number"], None, last_id))
+            elif state["item_last_event_id"] != last_id:
+                need_events.append((row["number"], state["events_cursor"], last_id))
+        conn.commit()
+        log("items: %d（需要更新事件：%d）" % (items_seen, len(need_events)))
+
+        last_ids = {n: lid for n, _, lid in need_events}
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = [pool.submit(_fetch_events, cli, n, after, bots_by_id) for n, after, _ in need_events]
+            for fut in futures:
+                try:
+                    number, evs = fut.result()
+                except OrcaError as e:
+                    errors.append(str(e))
+                    continue
+                events_added += store.insert_events(conn, number, evs)
+                cursor = evs[-1]["event_id"] if evs else None
+                store.mark_events_synced(conn, number, last_ids[number], cursor)
+                conn.commit()
+        log("events: 新增 %d" % events_added)
+
+        for raw in cli.inbox():
+            store.upsert_message(conn, parse_message(raw, chat_bots, set(bots)), started)
+            messages_seen += 1
+        conn.commit()
+        log("messages: %d" % messages_seen)
+    except OrcaError as e:
+        errors.append(str(e))
+    except Exception as e:  # keep the service alive; record the failure
+        errors.append("%s: %s" % (type(e).__name__, e))
+    error = mask_text("；".join(errors[:3])) if errors else None
+    store.finish_sync(conn, sync_id, now_ms(), not errors, error, items_seen, events_added, messages_seen)
+    conn.close()
+    return (not errors), error

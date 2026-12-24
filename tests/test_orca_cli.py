@@ -1,0 +1,59 @@
+"""Finding and calling the Orca CLI. Only a fake script runs, never the real one."""
+import os
+import stat
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+from dashboard import orca_cli
+from dashboard.orca_cli import OrcaCli, OrcaError, find_orca
+
+FAKE = """#!%s
+import json, os, sys
+print(json.dumps({"ok": True, "result": {"args": sys.argv[1:],
+                  "orca_vars": sorted(k for k in os.environ if k.startswith("ORCA_"))}}))
+""" % sys.executable
+
+
+class OrcaCliTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="fake orca ")  # a space in the path must not matter
+        self.addCleanup(tmp.cleanup)
+        self.dir = tmp.name
+        self.fake = self.script("orca")
+
+    def script(self, name):
+        path = os.path.join(self.dir, name)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(FAKE)
+        os.chmod(path, stat.S_IRWXU)
+        return path
+
+    def find(self, env, candidates=()):
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(orca_cli, "_CANDIDATES", candidates):
+            return find_orca()
+
+    def test_orca_bin_then_path_then_the_app_folders(self):
+        other = self.script("other")
+        self.assertEqual(self.find({"ORCA_BIN": other, "PATH": self.dir}, (self.fake,)), other)
+        self.assertEqual(self.find({"PATH": self.dir}, (other,)), self.fake)
+        self.assertEqual(self.find({"PATH": "/nonexistent"}, ("/nonexistent/orca", other)), other)
+
+    def test_not_found_says_what_to_set(self):
+        with self.assertRaisesRegex(OrcaError, "ORCA_BIN"):
+            self.find({"PATH": "/nonexistent"})
+
+    def test_the_app_folders_belong_to_no_particular_user(self):
+        self.assertEqual({p.replace(os.path.expanduser("~"), "~") for p in orca_cli._CANDIDATES},
+                         {"/Applications/Orca.app/Contents/Resources/bin/orca",
+                          "~/Applications/Orca.app/Contents/Resources/bin/orca"})
+
+    def test_the_cli_runs_without_the_session_of_the_caller(self):
+        with mock.patch.dict(os.environ, {"ORCA_SESSION": "x", "ORCA_BIN": self.fake}):
+            result = OrcaCli().run("bot", "list")
+        self.assertEqual(result, {"args": ["bot", "list", "--json"], "orca_vars": []})
+
+
+if __name__ == "__main__":
+    unittest.main()

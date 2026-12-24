@@ -1,0 +1,244 @@
+"""Local SQLite copy of Orca data. Rows are inserted or updated, never deleted.
+
+Only what the page needs is stored. Item titles and content (description,
+done-means, links, status notes, comments) are kept so they survive Orca
+pruning; they are masked with privacy.mask_text before they get here. No message text and no
+internal ids (message ids are kept as a one-way hash for upserts).
+"""
+import json
+import sqlite3
+
+from .privacy import mask_text
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS bots (
+  name TEXT PRIMARY KEY,
+  first_seen INTEGER NOT NULL,
+  last_seen INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS items (
+  number INTEGER PRIMARY KEY,
+  bot TEXT,
+  title TEXT,
+  status TEXT,
+  created_at INTEGER,
+  updated_at INTEGER,
+  last_activity_at INTEGER,
+  closed_at INTEGER,
+  pr_refs TEXT NOT NULL DEFAULT '[]',
+  item_last_event_id TEXT,      -- item.lastEventId when events were last fetched
+  events_cursor TEXT,           -- id of the last event we have stored
+  events_complete INTEGER NOT NULL DEFAULT 0,
+  description TEXT,             -- masked; NULL = never seen
+  done_means TEXT,              -- masked
+  links TEXT,                   -- masked JSON list of {kind, label, url, state}
+  content_synced INTEGER NOT NULL DEFAULT 0,  -- 1 once all events were re-read with text
+  first_seen INTEGER NOT NULL,
+  last_seen INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS events (
+  item_number INTEGER NOT NULL,
+  event_id TEXT NOT NULL,
+  kind TEXT,
+  actor_kind TEXT,
+  at INTEGER,
+  from_status TEXT,
+  to_status TEXT,
+  author TEXT,                  -- bot name, 擁有者, or actor kind
+  text TEXT,                    -- masked comment text or status note
+  PRIMARY KEY (item_number, event_id)
+);
+CREATE TABLE IF NOT EXISTS messages (
+  key TEXT PRIMARY KEY,
+  type TEXT,
+  from_bot TEXT,
+  to_bot TEXT,
+  created_at INTEGER,
+  delivered_at INTEGER,
+  read INTEGER,
+  first_seen INTEGER NOT NULL,
+  last_seen INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS syncs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  started_at INTEGER NOT NULL,
+  finished_at INTEGER,
+  ok INTEGER,
+  error TEXT,
+  items_seen INTEGER,
+  events_added INTEGER,
+  messages_seen INTEGER
+);
+"""
+
+# Columns added after v1; existing databases get them via ALTER TABLE.
+_ADDED_COLUMNS = {
+    "items": [("description", "TEXT"), ("done_means", "TEXT"), ("links", "TEXT"),
+              ("content_synced", "INTEGER NOT NULL DEFAULT 0")],
+    "events": [("author", "TEXT"), ("text", "TEXT")],
+}
+
+
+def connect(path):
+    conn = sqlite3.connect(path, timeout=30)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.executescript(SCHEMA)
+    for table, cols in _ADDED_COLUMNS.items():
+        have = {r["name"] for r in conn.execute("PRAGMA table_info(%s)" % table)}
+        for name, decl in cols:
+            if name not in have:
+                conn.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, name, decl))
+    conn.commit()
+    return conn
+
+
+def upsert_bot(conn, name, now):
+    conn.execute(
+        "INSERT INTO bots(name, first_seen, last_seen) VALUES(?,?,?) "
+        "ON CONFLICT(name) DO UPDATE SET last_seen=excluded.last_seen",
+        (name, now, now),
+    )
+
+
+def upsert_item(conn, row, now):
+    conn.execute(
+        """INSERT INTO items(number, bot, title, status, created_at, updated_at,
+             last_activity_at, closed_at, pr_refs, description, done_means, links,
+             first_seen, last_seen)
+           VALUES(:number,:bot,:title,:status,:created_at,:updated_at,
+             :last_activity_at,:closed_at,:pr_refs,:description,:done_means,:links,:now,:now)
+           ON CONFLICT(number) DO UPDATE SET bot=excluded.bot, title=excluded.title,
+             status=excluded.status, created_at=excluded.created_at,
+             updated_at=excluded.updated_at, last_activity_at=excluded.last_activity_at,
+             closed_at=excluded.closed_at, pr_refs=excluded.pr_refs,
+             -- an empty value from Orca never replaces stored content (pruning)
+             description=COALESCE(NULLIF(excluded.description, ''), items.description,
+                                  excluded.description),
+             done_means=COALESCE(NULLIF(excluded.done_means, ''), items.done_means,
+                                 excluded.done_means),
+             links=COALESCE(NULLIF(excluded.links, '[]'), items.links, excluded.links),
+             last_seen=excluded.last_seen""",
+        dict(row, pr_refs=json.dumps(row["pr_refs"]),
+             description=row.get("description"), done_means=row.get("done_means"),
+             links=json.dumps(row.get("links") or [], ensure_ascii=False), now=now),
+    )
+
+
+def mask_stored_titles(conn):
+    """Mask titles that older versions stored raw; returns how many changed.
+
+    The upsert alone is not enough: items Orca no longer lists never get one.
+    Nothing is written once every title is masked.
+    """
+    raw = [(mask_text(r["title"]), r["number"]) for r in conn.execute("SELECT number, title FROM items")
+           if mask_text(r["title"]) != (r["title"] or "")]
+    conn.executemany("UPDATE items SET title=? WHERE number=?", raw)
+    return len(raw)
+
+
+def item_sync_state(conn, number):
+    r = conn.execute(
+        "SELECT item_last_event_id, events_cursor, events_complete, content_synced "
+        "FROM items WHERE number=?",
+        (number,),
+    ).fetchone()
+    return dict(r) if r else None
+
+
+def insert_events(conn, number, events):
+    """Insert new events; for known ones only fill in author/text (backfill)."""
+    added = 0
+    for e in events:
+        cur = conn.execute(
+            """INSERT OR IGNORE INTO events(item_number, event_id, kind, actor_kind, at,
+                 from_status, to_status, author, text) VALUES(?,?,?,?,?,?,?,?,?)""",
+            (number, e["event_id"], e["kind"], e["actor_kind"], e["at"],
+             e["from_status"], e["to_status"], e.get("author"), e.get("text")),
+        )
+        if cur.rowcount:
+            added += 1
+        else:
+            conn.execute(
+                "UPDATE events SET author=COALESCE(?, author), text=COALESCE(?, text) "
+                "WHERE item_number=? AND event_id=?",
+                (e.get("author"), e.get("text"), number, e["event_id"]),
+            )
+    return added
+
+
+def mark_events_synced(conn, number, item_last_event_id, cursor):
+    conn.execute(
+        "UPDATE items SET item_last_event_id=?, events_cursor=COALESCE(?, events_cursor), "
+        "events_complete=1, content_synced=1 WHERE number=?",
+        (item_last_event_id, cursor, number),
+    )
+
+
+def upsert_message(conn, m, now):
+    conn.execute(
+        """INSERT INTO messages(key, type, from_bot, to_bot, created_at, delivered_at,
+             read, first_seen, last_seen) VALUES(?,?,?,?,?,?,?,?,?)
+           ON CONFLICT(key) DO UPDATE SET type=excluded.type,
+             from_bot=COALESCE(excluded.from_bot, messages.from_bot),
+             to_bot=COALESCE(excluded.to_bot, messages.to_bot),
+             delivered_at=COALESCE(excluded.delivered_at, messages.delivered_at),
+             read=excluded.read, last_seen=excluded.last_seen""",
+        (m["key"], m["type"], m["from_bot"], m["to_bot"], m["created_at"],
+         m["delivered_at"], m["read"], now, now),
+    )
+
+
+def start_sync(conn, now):
+    cur = conn.execute("INSERT INTO syncs(started_at) VALUES(?)", (now,))
+    conn.commit()
+    return cur.lastrowid
+
+
+def finish_sync(conn, sync_id, now, ok, error=None, items_seen=0, events_added=0, messages_seen=0):
+    conn.execute(
+        "UPDATE syncs SET finished_at=?, ok=?, error=?, items_seen=?, events_added=?, "
+        "messages_seen=? WHERE id=?",
+        (now, 1 if ok else 0, error, items_seen, events_added, messages_seen, sync_id),
+    )
+    conn.commit()
+
+
+def load_all(conn):
+    """Everything the view needs, as plain dicts."""
+    bots = [r["name"] for r in conn.execute("SELECT name FROM bots ORDER BY first_seen, name")]
+    items = []
+    for r in conn.execute("SELECT * FROM items ORDER BY number"):
+        d = dict(r)
+        for k in ("description", "done_means", "links"):  # content is served by /api/item only
+            d.pop(k, None)
+        d["pr_refs"] = json.loads(d["pr_refs"] or "[]")
+        items.append(d)
+    events = {}
+    for r in conn.execute(
+        # The only event text loaded here: why an item was set to waiting (project wall).
+        "SELECT item_number, event_id, kind, actor_kind, at, from_status, to_status, "
+        "CASE WHEN kind='status' AND to_status='waiting' THEN text END AS note "
+        "FROM events ORDER BY item_number, at, event_id"
+    ):
+        events.setdefault(r["item_number"], []).append(dict(r))
+    messages = [dict(r) for r in conn.execute("SELECT * FROM messages")]
+    syncs = [dict(r) for r in conn.execute("SELECT * FROM syncs ORDER BY id DESC LIMIT 50")]
+    return {"bots": bots, "items": items, "events": events, "messages": messages, "syncs": syncs}
+
+
+def load_item_content(conn, number):
+    """Stored content of one item for the detail view, or None if unknown."""
+    r = conn.execute(
+        "SELECT number, description, done_means, links, content_synced FROM items WHERE number=?",
+        (number,),
+    ).fetchone()
+    if not r:
+        return None
+    d = dict(r)
+    d["links"] = json.loads(d["links"]) if d["links"] else None
+    d["events"] = [dict(e) for e in conn.execute(
+        "SELECT kind, at, author, from_status, to_status, text FROM events "
+        "WHERE item_number=? ORDER BY at, event_id", (number,),
+    )]
+    return d

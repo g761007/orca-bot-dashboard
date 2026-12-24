@@ -1,0 +1,187 @@
+import unittest
+from datetime import date
+from functools import partial
+
+from dashboard import metrics
+from dashboard.metrics import DAY_MS, is_stalled, period_bounds, status_since
+from dashboard.projects import ProjectMap
+from tests.fixtures import BOTS, ms
+
+HOUR = 3600000
+build_view = partial(metrics.build_view, project_map=ProjectMap({"Acorn": [], "Birch": []}))
+
+
+def item(number, bot, status, created, title="t", closed=None, last=None, complete=1, prs=None):
+    return {"number": number, "bot": bot, "title": title, "status": status, "created_at": created,
+            "updated_at": last or created, "last_activity_at": last or created, "closed_at": closed,
+            "pr_refs": prs or [], "events_complete": complete}
+
+
+def ev(eid, at, to, frm=None, kind="status"):
+    return {"event_id": eid, "kind": kind, "at": at, "from_status": frm, "to_status": to}
+
+
+class PeriodTest(unittest.TestCase):
+    def test_week_is_monday_to_sunday(self):
+        # 2026-12-20 is a Sunday; its week starts Monday 12-14.
+        self.assertEqual(period_bounds("week", date(2026, 12, 20)), (date(2026, 12, 14), date(2026, 12, 21)))
+        self.assertEqual(period_bounds("week", date(2026, 12, 14)), (date(2026, 12, 14), date(2026, 12, 21)))
+
+    def test_month_rolls_over_year(self):
+        self.assertEqual(period_bounds("month", date(2026, 12, 17)), (date(2026, 12, 1), date(2027, 1, 1)))
+
+    def test_day(self):
+        self.assertEqual(period_bounds("day", date(2026, 12, 17)), (date(2026, 12, 17), date(2026, 12, 18)))
+
+    def test_boundaries_are_taipei_midnight(self):
+        # 2026-12-01 00:00 Taipei == 2026-11-30 16:00 UTC.
+        self.assertEqual(metrics.date_start_ms(date(2026, 12, 1)), ms(2026, 12, 1))
+        self.assertEqual(metrics.local_date(ms(2026, 12, 1, 0, 30)), date(2026, 12, 1))
+        self.assertEqual(metrics.local_date(ms(2026, 11, 30, 23, 59)), date(2026, 11, 30))
+
+    def test_created_counts_use_start_inclusive_end_exclusive(self):
+        data = {"bots": BOTS, "events": {}, "messages": [], "syncs": [], "items": [
+            item(1, "Nova", "planned", ms(2026, 12, 1, 0, 0)),     # first instant of Dec: in
+            item(2, "Nova", "planned", ms(2026, 11, 30, 23, 59)),  # last minute of Nov: out
+            item(3, "Nova", "planned", ms(2027, 1, 1, 0, 0) - 1),  # last ms of Dec: in
+        ]}
+        v = build_view(data, ms(2026, 12, 31, 23), "month", date(2026, 12, 31))
+        self.assertEqual(v["counts"]["created"], 2)
+        self.assertEqual({r["number"] for r in v["items"] if r["created_in_period"]}, {1, 3})
+
+
+class StallTest(unittest.TestCase):
+    def test_exactly_three_days_is_stalled(self):
+        now = ms(2026, 12, 17, 12)
+        self.assertTrue(is_stalled("waiting", now - 3 * DAY_MS, now))
+        self.assertFalse(is_stalled("waiting", now - 3 * DAY_MS + 60000, now))
+
+    def test_closed_or_unknown_activity_never_stalled(self):
+        now = ms(2026, 12, 17, 12)
+        self.assertFalse(is_stalled("done", now - 30 * DAY_MS, now))
+        self.assertFalse(is_stalled("canceled", now - 30 * DAY_MS, now))
+        self.assertFalse(is_stalled("waiting", None, now))
+
+
+class StatusSinceTest(unittest.TestCase):
+    def test_last_entry_into_current_status_ignoring_self_transitions(self):
+        evs = [ev("e1", 1, "planned", kind="made"), ev("e2", 2, "needs_you", "planned"),
+               ev("e3", 3, "in_progress", "needs_you"), ev("e4", 4, "needs_you", "in_progress"),
+               ev("e5", 5, "needs_you", "needs_you")]
+        self.assertEqual(status_since(item(1, "Nova", "needs_you", 0), evs), 4)
+
+    def test_made_event_counts_as_entry(self):
+        self.assertEqual(status_since(item(1, "Nova", "planned", 0), [ev("e1", 7, "planned", kind="made")]), 7)
+
+    def test_unknown_when_history_incomplete_or_missing(self):
+        evs = [ev("e1", 1, "planned", kind="made")]
+        self.assertIsNone(status_since(item(1, "Nova", "planned", 0, complete=0), evs))
+        self.assertIsNone(status_since(item(1, "Nova", "waiting", 0), evs))
+
+
+class BuildViewTest(unittest.TestCase):
+    def setUp(self):
+        self.now = ms(2026, 12, 17, 12)
+        d = DAY_MS
+        self.data = {
+            "bots": BOTS,
+            "items": [
+                item(1, "Builder", "needs_you", self.now - 5 * d, "Acorn：A"),
+                item(2, "Builder", "waiting", self.now - 4 * d, "Acorn：B"),
+                item(3, "Muse", "in_progress", self.now - 1 * d, "沒有前綴"),
+                item(4, "Nexus", "done", ms(2026, 12, 2), "Birch：C", closed=ms(2026, 12, 3)),
+                item(5, "Nexus", "canceled", ms(2026, 11, 20), "Birch：D", closed=ms(2026, 12, 5)),
+                item(6, "Nexus", "done", ms(2026, 11, 2), "Birch：E", closed=ms(2026, 11, 3)),
+            ],
+            "events": {
+                1: [ev("e1", self.now - 5 * d, "planned", kind="made"),
+                    ev("e2", self.now - 2 * d, "needs_you", "planned")],
+                2: [ev("e3", self.now - 4 * d, "waiting", kind="made")],
+                3: [ev("e4", self.now - 1 * d, "in_progress", kind="made")],
+            },
+            "messages": [
+                {"key": "a", "type": "handoff", "from_bot": "Nexus", "to_bot": None, "created_at": self.now - HOUR,
+                 "delivered_at": None, "read": 0, "first_seen": 2, "last_seen": 2},
+                {"key": "b", "type": "status", "from_bot": None, "to_bot": None, "created_at": self.now - 9 * HOUR,
+                 "delivered_at": None, "read": 0, "first_seen": 1, "last_seen": 1},  # pruned since
+                {"key": "c", "type": "status", "from_bot": "Muse", "to_bot": None, "created_at": self.now - HOUR,
+                 "delivered_at": self.now - HOUR, "read": 1, "first_seen": 2, "last_seen": 2},
+            ],
+            "syncs": [{"ok": 1, "finished_at": self.now - 60000, "error": None}],
+        }
+
+    def test_counts_and_matrices(self):
+        v = build_view(self.data, self.now, "month", date(2026, 12, 17))
+        c = v["counts"]
+        self.assertEqual((c["open_total"], c["needs_you"], c["waiting"], c["in_progress"], c["planned"]), (3, 1, 1, 1, 0))
+        self.assertEqual((c["created"], c["done"], c["canceled"]), (4, 1, 1))
+        self.assertEqual([m["name"] for m in v["bot_matrix"]], list(metrics.DESIGN_BOT_ORDER))
+        atlas = next(m for m in v["bot_matrix"] if m["name"] == "Atlas")
+        self.assertEqual(sum(atlas["cells"].values()), 0)
+        nexus = next(m for m in v["bot_matrix"] if m["name"] == "Nexus")
+        self.assertEqual((nexus["cells"]["done"], nexus["cells"]["canceled"]), (1, 1))
+        projects = {m["name"]: m["cells"] for m in v["project_matrix"]}
+        self.assertEqual(projects["Acorn"]["needs_you"], 1)
+        self.assertEqual(projects["未分類"]["in_progress"], 1)
+        self.assertEqual(v["project_matrix"][-1]["name"], "未分類")
+
+    def test_other_bot_names_follow_the_known_ones_by_name(self):
+        order = ["Nexus", "Builder", "Ada", "Zed", "小幫手"]
+        for names in (["小幫手", "Zed", "Builder", "Ada"], ["Ada", "Builder", "小幫手", "Zed"]):
+            self.assertEqual(metrics.bot_order(names, ["Nexus", "Ada", None]), order)
+        self.assertEqual(metrics.bot_order(["Zed", "Ada"], []), ["Ada", "Zed"])  # a team without any known name
+        self.data["items"][2]["bot"] = "Zed"
+        v = build_view(self.data, self.now, "month", date(2026, 12, 17))
+        self.assertEqual(v["bot_matrix"][-1], {"name": "Zed", "cells": dict(
+            dict.fromkeys(metrics.ALL_STATUSES, 0), in_progress=1)})
+
+    def test_item_of_two_projects_is_in_both_rows_but_counted_once(self):
+        self.data["items"][0]["title"] = "Acorn 和 Birch：A"
+        v = build_view(self.data, self.now, "month", date(2026, 12, 17))
+        projects = {m["name"]: m["cells"] for m in v["project_matrix"]}
+        self.assertEqual((projects["Acorn"]["needs_you"], projects["Birch"]["needs_you"]), (1, 1))
+        self.assertEqual((v["counts"]["needs_you"], v["counts"]["open_total"]), (1, 3))
+        self.assertEqual(len(v["items"]), 6)
+        self.assertEqual(v["items"][0]["projects"], ["Acorn", "Birch"])
+
+    def test_without_a_usable_mapping_only_projects_change(self):
+        v = build_view(self.data, self.now, "month", date(2026, 12, 17))
+        broken = build_view(self.data, self.now, "month", date(2026, 12, 17), project_map=None)
+        self.assertEqual({r["project"] for r in broken["items"]}, {"未分類"})
+        for key in ("counts", "bot_matrix", "attention", "trend"):
+            self.assertEqual(broken[key], v[key], key)
+
+    def test_previous_month_moves_only_period_counts(self):
+        v = build_view(self.data, self.now, "month", date(2026, 11, 10))
+        self.assertEqual(v["counts"]["open_total"], 3)
+        self.assertEqual((v["counts"]["created"], v["counts"]["done"], v["counts"]["canceled"]), (2, 1, 0))
+        self.assertFalse(v["period"]["is_current"])
+        self.assertEqual(v["period"]["next"], "2026-12-01")
+
+    def test_attention(self):
+        a = build_view(self.data, self.now, "month")["attention"]
+        self.assertEqual(a["needs_you"]["count"], 1)
+        self.assertEqual(a["needs_you"]["max_wait"], 2 * DAY_MS)
+        # Item 2's last event is 4 days old; item 1 moved 2 days ago; item 3 one day ago.
+        self.assertEqual(a["stalled"]["count"], 1)
+        self.assertEqual(a["stalled"]["max_age"], 4 * DAY_MS)
+        self.assertEqual(a["undelivered"]["count"], 1)  # the pruned one is not current
+        self.assertEqual(a["undelivered"]["rows"][0]["bot"], "Nexus")
+
+    def test_future_anchor_clamped_and_trend_shapes(self):
+        v = build_view(self.data, self.now, "month", date(2027, 3, 1))
+        self.assertEqual(v["period"]["anchor"], "2026-12-17")
+        self.assertIsNone(v["period"]["next"])
+        b = v["trend"]["buckets"]
+        self.assertEqual(len(b), 31)
+        self.assertTrue(all(x["future"] for x in b[17:]))
+        day1 = b[1]  # Dec 2: item 4 created
+        self.assertEqual(day1["opened"], {"Nexus": 1})
+        self.assertEqual(b[2]["closed"], {"Nexus": 1})  # Dec 3: item 4 closed
+        w = build_view(self.data, self.now, "week", date(2026, 12, 17), "weeks8")["trend"]["buckets"]
+        self.assertEqual(len(w), 8)
+        self.assertFalse(w[0]["covered"])  # before the oldest item: gap, not zero
+
+
+if __name__ == "__main__":
+    unittest.main()

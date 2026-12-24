@@ -1,0 +1,183 @@
+"""HTTP server bound to 127.0.0.1 with a background 15-minute sync."""
+import json
+import mimetypes
+import os
+import socket
+import threading
+from datetime import date
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+from . import board, metrics, projects, store, sync, wall
+
+HOST = "127.0.0.1"
+STATIC_DIR = os.path.realpath(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static"))
+SYNC_INTERVAL_S = 15 * 60
+
+
+def _parse_query(qs):
+    q = parse_qs(qs)
+    kind = (q.get("period") or ["month"])[0]
+    if kind not in ("day", "week", "month"):
+        kind = "month"
+    trend = (q.get("trend") or ["period"])[0]
+    if trend not in ("period", "weeks8", "months6"):
+        trend = "period"
+    anchor = None
+    try:
+        anchor = date.fromisoformat((q.get("anchor") or [""])[0])
+    except ValueError:
+        pass
+    return kind, anchor, trend
+
+
+def _parse_wall_query(qs):
+    q = parse_qs(qs)
+    closed = (q.get("closed") or ["7"])[0]
+    if closed not in wall.CLOSED_RANGES:
+        closed = "7"
+    return closed, (q.get("bot") or [""])[0]
+
+
+def _load_project_map(path):
+    """(map, None), or (None, message) when projects.ini cannot be used."""
+    try:
+        return projects.load(path), None
+    except projects.ProjectFileError as e:
+        return None, str(e)
+
+
+def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH):
+    def start_background_sync():
+        if sync.is_syncing():
+            return "running"
+        threading.Thread(target=sync.run_sync, args=(db_path,), kwargs={"log": log}, daemon=True).start()
+        return "started"
+
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "orca-bot-dashboard"
+
+        def log_message(self, fmt, *args):  # keep request logs out of stdout
+            pass
+
+        def _host_ok(self):
+            host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
+            return host in ("127.0.0.1", "localhost")
+
+        def _send(self, code, body, ctype="application/json; charset=utf-8"):
+            if isinstance(body, (dict, list)):
+                body = json.dumps(body, ensure_ascii=False).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            if not self._host_ok():
+                return self._send(403, {"error": "forbidden host"})
+            url = urlparse(self.path)
+            if url.path == "/api/view":
+                kind, anchor, trend = _parse_query(url.query)
+                project_map, project_error = _load_project_map(projects_path)
+                conn = store.connect(db_path)
+                try:
+                    view = metrics.build_view(store.load_all(conn), sync.now_ms(), kind, anchor, trend,
+                                              project_map)
+                finally:
+                    conn.close()
+                view["sync"]["syncing"] = sync.is_syncing()
+                view["project_error"] = project_error
+                view["project_file_missing"] = bool(project_map) and not project_map.names
+                return self._send(200, view)
+            if url.path in ("/api/wall", "/api/board"):
+                closed, bot = _parse_wall_query(url.query)
+                project_map, project_error = _load_project_map(projects_path)
+                if project_error:  # nothing rather than wrong lanes
+                    return self._send(200, {"project_error": project_error, "closed": closed, "bot": bot})
+                conn = store.connect(db_path)
+                try:
+                    data, now = store.load_all(conn), sync.now_ms()
+                    if url.path == "/api/wall":
+                        return self._send(200, wall.build_wall(data, now, project_map, closed, bot))
+                    name = (parse_qs(url.query).get("name") or [""])[0]
+                    return self._send(200, board.build_board(
+                        data, now, project_map, name, lambda n: store.load_item_content(conn, n), closed, bot))
+                finally:
+                    conn.close()
+            if url.path.startswith("/api/item/"):
+                num = url.path[len("/api/item/"):]
+                if not (num.isascii() and num.isdigit()):
+                    return self._send(404, {"error": "not found"})
+                conn = store.connect(db_path)
+                try:
+                    content = store.load_item_content(conn, int(num))
+                finally:
+                    conn.close()
+                if content is None:
+                    return self._send(404, {"error": "not found"})
+                return self._send(200, content)
+            if url.path == "/api/status":
+                return self._send(200, {"syncing": sync.is_syncing()})
+            name = "index.html" if url.path in ("/", "/index.html", "/wall", "/project") else url.path.lstrip("/")
+            if name.startswith("static/"):
+                name = name[len("static/"):]
+            path = os.path.realpath(os.path.join(STATIC_DIR, name))
+            if not path.startswith(STATIC_DIR + os.sep) or not os.path.isfile(path):
+                return self._send(404, {"error": "not found"})
+            with open(path, "rb") as f:
+                body = f.read()
+            ctype = mimetypes.guess_type(path)[0] or "application/octet-stream"
+            if ctype.startswith("text/") or ctype.endswith("javascript"):
+                ctype += "; charset=utf-8"
+            return self._send(200, body, ctype)
+
+        def do_POST(self):
+            if not self._host_ok():
+                return self._send(403, {"error": "forbidden host"})
+            if urlparse(self.path).path == "/api/sync":
+                return self._send(202, {"state": start_background_sync()})
+            return self._send(404, {"error": "not found"})
+
+    return Handler
+
+
+def pick_port(preferred):
+    """Use the requested port; with none, try 8770 and fall back to a free one."""
+    if preferred:
+        return int(preferred)
+    for port in (8770, 0):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            try:
+                s.bind((HOST, port))
+                return s.getsockname()[1]
+            except OSError:
+                continue
+    raise OSError("no free port")
+
+
+def periodic_sync(db_path, log, stop):
+    while not stop.wait(SYNC_INTERVAL_S):
+        ok, err = sync.run_sync(db_path, log=log)
+        log("定時同步：%s" % ("成功" if ok else "失敗：%s" % err))
+
+
+def serve(db_path, port=None, log=print):
+    project_map, project_error = _load_project_map(projects.DEFAULT_PATH)
+    if project_error:
+        log("專案對照檔 projects.ini 有問題：%s（修好存檔後重新整理頁面即可，不用重啟）" % project_error)
+    elif not project_map.names:
+        log("沒有專案對照檔，專案先依 PR 的 repo 名稱判斷。要自訂名稱：cp projects.example.ini projects.ini 再修改")
+    port = pick_port(port)
+    httpd = ThreadingHTTPServer((HOST, port), make_handler(db_path, log))
+    stop = threading.Event()
+    threading.Thread(target=periodic_sync, args=(db_path, log, stop), daemon=True).start()
+    log("Dashboard: http://%s:%d/  （pid %d，Ctrl+C 停止）" % (HOST, port, os.getpid()))
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        stop.set()
+        httpd.server_close()

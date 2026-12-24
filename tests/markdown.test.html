@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>markdown.js tests</title>
+<link rel="icon" href="data:,">
+</head>
+<body>
+<!-- Dependency-free tests for static/markdown.js. Open this file in a browser
+     (file:// is fine); the result is shown on the page and in document.title
+     ("PASS n" or "FAIL n/m"). -->
+<pre id="out"></pre>
+<div id="stage"></div>
+<script src="../static/markdown.js"></script>
+<script>
+"use strict";
+window.__pwned = 0;
+const results = [];
+const html = (src) => renderMarkdown(src).innerHTML;
+function eq(name, src, want) {
+  let got;
+  try { got = html(src); } catch (e) { got = "THROW " + e; }
+  results.push({ name, ok: got === want, got, want });
+}
+function check(name, fn) {
+  let ok = false, got = "";
+  try { ok = fn(); } catch (e) { got = "THROW " + e; }
+  results.push({ name, ok, got, want: "true" });
+}
+// Renders src into the live document, then asserts nothing active came out.
+function inert(name, src) {
+  const box = renderMarkdown(src);
+  document.getElementById("stage").append(box);
+  check(name, () => {
+    const bad = box.querySelectorAll("script,img,iframe,object,embed,svg,style,link,form,input,video,audio,source,base,meta");
+    if (bad.length) throw new Error("active element " + bad[0].tagName);
+    for (const el of box.querySelectorAll("*")) {
+      for (const a of el.attributes) {
+        if (/^on/i.test(a.name)) throw new Error("handler attr " + a.name);
+        if (!["href", "target", "rel", "class", "style", "start"].includes(a.name)) throw new Error("unexpected attr " + a.name);
+      }
+    }
+    for (const a of box.querySelectorAll("a")) {
+      if (!/^https?:\/\//i.test(a.getAttribute("href"))) throw new Error("bad href " + a.getAttribute("href"));
+      if (a.target !== "_blank" || a.rel !== "noopener noreferrer") throw new Error("bad target/rel");
+    }
+    return true;
+  });
+}
+
+// ---- subset
+eq("paragraph + line break", "a\nb\n\nc", "<p>a<br>b</p><p>c</p>");
+eq("headings", "# One\n## Two\n### Three\n#### Four", '<h4 class="md-h1">One</h4><h5 class="md-h2">Two</h5><h6 class="md-h3">Three</h6><h6 class="md-h4">Four</h6>');
+eq("#tag is not a heading", "#123 done", "<p>#123 done</p>");
+eq("bold / italic", "**b** __b__ *i* _i_", "<p><strong>b</strong> <strong>b</strong> <em>i</em> <em>i</em></p>");
+eq("nested emphasis", "**a *b* c**", "<p><strong>a <em>b</em> c</strong></p>");
+eq("intraword underscore stays", "snake_case_name and file_name.py", "<p>snake_case_name and file_name.py</p>");
+eq("lone stars stay", "2 * 3 * 4 and * x", "<p>2 * 3 * 4 and * x</p>");
+eq("inline code", "run `make test` now", "<p>run <code>make test</code> now</p>");
+eq("code keeps markdown literal", "`**x** [a](https://e.com)`", "<p><code>**x** [a](https://e.com)</code></p>");
+eq("double backtick code", "``a ` b``", "<p><code>a ` b</code></p>");
+eq("unclosed backtick", "a `b", "<p>a `b</p>");
+eq("fenced code", "```js\nlet a = 1;\n\n**no**\n```\nafter", "<pre><code>let a = 1;\n\n**no**</code></pre><p>after</p>");
+eq("unclosed fence runs to end", "```\nx", "<pre><code>x</code></pre>");
+eq("bullet list", "- a\n- b\n* c", "<ul><li>a</li><li>b</li><li>c</li></ul>");
+eq("numbered list", "1. a\n2. b", "<ol><li>a</li><li>b</li></ol>");
+eq("numbered list start", "3. a\n4. b", '<ol start="3"><li>a</li><li>b</li></ol>');
+eq("nested list", "- a\n  - b\n  - c\n- d", "<ul><li>a<ul><li>b</li><li>c</li></ul></li><li>d</li></ul>");
+eq("list item continuation", "- a\n  more\n- b", "<ul><li>a<br>more</li><li>b</li></ul>");
+eq("list then paragraph", "- a\n\nafter", "<ul><li>a</li></ul><p>after</p>");
+eq("paragraph then list", "intro\n- a", "<p>intro</p><ul><li>a</li></ul>");
+eq("link", "see [PR](https://github.com/o/r/pull/1)", '<p>see <a href="https://github.com/o/r/pull/1" target="_blank" rel="noopener noreferrer">PR</a></p>');
+eq("link label formatting", "[**b** `c`](http://e.com/x)", '<p><a href="http://e.com/x" target="_blank" rel="noopener noreferrer"><strong>b</strong> <code>c</code></a></p>');
+eq("bare url", "at https://e.com/a?b=1.", '<p>at <a href="https://e.com/a?b=1." target="_blank" rel="noopener noreferrer">https://e.com/a?b=1.</a></p>');
+eq("escapes", "\\*not\\* \\# \\[x\\](https://e.com)", '<p>*not* # [x](<a href="https://e.com" target="_blank" rel="noopener noreferrer">https://e.com</a>)</p>');
+eq("table", "| A | B |\n|:--|--:|\n| `x` | **y** |\n| 1 |", '<div class="md-table"><table><thead><tr><th style="text-align: left;">A</th><th style="text-align: right;">B</th></tr></thead><tbody><tr><td style="text-align: left;"><code>x</code></td><td style="text-align: right;"><strong>y</strong></td></tr><tr><td style="text-align: left;">1</td><td style="text-align: right;"></td></tr></tbody></table></div>');
+eq("table escaped pipe", "a | b\n--- | ---\nx \\| y | z", '<div class="md-table"><table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td>x | y</td><td>z</td></tr></tbody></table></div>');
+eq("pipe without separator is text", "a | b\nc | d", "<p>a | b<br>c | d</p>");
+eq("unsupported stays text", "> quote\n---\n~~s~~ ![i](https://e.com/i.png)", '<p>&gt; quote<br>---<br>~~s~~ ![i](<a href="https://e.com/i.png" target="_blank" rel="noopener noreferrer">https://e.com/i.png</a>)</p>');
+
+// ---- masked placeholders (privacy.mask_text output) must survive unchanged
+eq("masked placeholders", "commit [hash] by [email] in ~/repo/my_file at [id] key [已遮蔽]", "<p>commit [hash] by [email] in ~/repo/my_file at [id] key [已遮蔽]</p>");
+eq("masked placeholder before parenthesis", "[hash] (see log) and [hash](~/x)", "<p>[hash] (see log) and [hash](~/x)</p>");
+eq("masked in code", "`~/a/[hash]`", "<p><code>~/a/[hash]</code></p>");
+eq("masked in table", "| sha | who |\n|---|---|\n| [hash] | [email] |", '<div class="md-table"><table><thead><tr><th>sha</th><th>who</th></tr></thead><tbody><tr><td>[hash]</td><td>[email]</td></tr></tbody></table></div>');
+
+// ---- injection: everything must stay inert text
+eq("script tag is text", "<script>window.__pwned=1<\/script>", "<p>&lt;script&gt;window.__pwned=1&lt;/script&gt;</p>");
+eq("img onerror is text", '<img src=x onerror="window.__pwned=1">', '<p>&lt;img src=x onerror="window.__pwned=1"&gt;</p>');
+eq("javascript: link is text", "[x](javascript:window.__pwned=1)", "<p>[x](javascript:window.__pwned=1)</p>");
+eq("data: link is text", "[x](data:text/html,<script>1<\/script>)", "<p>[x](data:text/html,&lt;script&gt;1&lt;/script&gt;)</p>");
+eq("quote breakout in url", '[x](https://e.com" onmouseover="window.__pwned=1)', '<p>[x](<a href="https://e.com" target="_blank" rel="noopener noreferrer">https://e.com</a>" onmouseover="window.__pwned=1)</p>');
+eq("html in fenced code", "```html\n<script>window.__pwned=1<\/script>\n<img src=x onerror=window.__pwned=1>\n```", "<pre><code>&lt;script&gt;window.__pwned=1&lt;/script&gt;\n&lt;img src=x onerror=window.__pwned=1&gt;</code></pre>");
+eq("html in inline code", "`<img src=x onerror=window.__pwned=1>`", "<p><code>&lt;img src=x onerror=window.__pwned=1&gt;</code></p>");
+eq("html in heading/table/list", "# <b>h</b>\n- <i>x</i>\n\n| <script>a<\/script> |\n|---|\n| <img src=x> |", '<h4 class="md-h1">&lt;b&gt;h&lt;/b&gt;</h4><ul><li>&lt;i&gt;x&lt;/i&gt;</li></ul><div class="md-table"><table><thead><tr><th>&lt;script&gt;a&lt;/script&gt;</th></tr></thead><tbody><tr><td>&lt;img src=x&gt;</td></tr></tbody></table></div>');
+const hostile = [
+  "<script>window.__pwned=1<\/script>",
+  "<img src=x onerror=\"window.__pwned=1\">",
+  "<svg onload=window.__pwned=1>",
+  "<iframe src=\"javascript:window.__pwned=1\"></iframe>",
+  "[a](javascript:window.__pwned=1) [b](JAVASCRIPT:window.__pwned=1) [c]( javascript:x) [d](vbscript:x) [e](//evil.example)",
+  "[ok](https://e.com/\"><img src=x onerror=window.__pwned=1>)",
+  "![img](https://e.com/x.png) ![img](x onerror=window.__pwned=1)",
+  "```\n</code></pre><img src=x onerror=window.__pwned=1>\n```",
+  "`</code><img src=x onerror=window.__pwned=1>`",
+  "| a |\n|---|\n| <img src=x onerror=window.__pwned=1> |",
+  "- <a href=\"javascript:window.__pwned=1\">x</a>",
+  "**<img src=x onerror=window.__pwned=1>** _<script>window.__pwned=1<\/script>_",
+  "&lt;script&gt; &#60;img src=x onerror=window.__pwned=1&#62;",
+];
+hostile.forEach((src, k) => inert(`inert #${k}`, src));
+check("entities are not decoded", () => html("&lt;b&gt;") === "<p>&amp;lt;b&amp;gt;</p>");
+check("non-string input is coerced to text", () => html(12) === "<p>12</p>");
+check("large input renders quickly", () => { const t = performance.now(); renderMarkdown("*a ".repeat(4000) + "\n" + "`x ".repeat(4000)); return performance.now() - t < 1000; });
+
+setTimeout(() => {
+  check("no payload executed", () => window.__pwned === 0);
+  const fails = results.filter((r) => !r.ok);
+  document.getElementById("out").textContent = results.map((r) => (r.ok ? "ok   " : "FAIL ") + r.name + (r.ok ? "" : `\n     got:  ${r.got}\n     want: ${r.want}`)).join("\n");
+  document.title = fails.length ? `FAIL ${fails.length}/${results.length}` : `PASS ${results.length}`;
+}, 500);
+</script>
+</body>
+</html>

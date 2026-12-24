@@ -1,0 +1,96 @@
+"""Thin wrapper over the read-only Orca CLI commands used by the sync."""
+import json
+import os
+import shutil
+import subprocess
+
+_CANDIDATES = (
+    "/Applications/Orca.app/Contents/Resources/bin/orca",
+    os.path.expanduser("~/Applications/Orca.app/Contents/Resources/bin/orca"),
+)
+
+
+class OrcaError(Exception):
+    pass
+
+
+def find_orca():
+    explicit = os.environ.get("ORCA_BIN")
+    if explicit:
+        return explicit
+    found = shutil.which("orca")
+    if found:
+        return found
+    for path in _CANDIDATES:
+        if os.path.exists(path):
+            return path
+    raise OrcaError("找不到 orca CLI；請設定 ORCA_BIN 指向 orca 執行檔")
+
+
+def _plain_env():
+    # Drop Orca session variables so the CLI behaves the same as in a plain
+    # terminal (no bot identity, no remote pairing), whoever starts the service.
+    return {k: v for k, v in os.environ.items() if not k.startswith("ORCA_")}
+
+
+class OrcaCli:
+    def __init__(self, binary=None, timeout=90):
+        self.binary = binary or find_orca()
+        self.timeout = timeout
+
+    def run(self, *args):
+        cmd = [self.binary, *args, "--json"]
+        try:
+            proc = subprocess.run(
+                cmd, capture_output=True, text=True, timeout=self.timeout,
+                env=_plain_env(), stdin=subprocess.DEVNULL,
+            )
+        except subprocess.TimeoutExpired:
+            raise OrcaError("orca %s 逾時" % args[0])
+        if proc.returncode != 0:
+            raise OrcaError("orca %s 失敗（exit %d）" % (" ".join(args[:3]), proc.returncode))
+        try:
+            data = json.loads(proc.stdout)
+        except ValueError:
+            raise OrcaError("orca %s 回傳的不是 JSON" % " ".join(args[:3]))
+        if not data.get("ok", False):
+            raise OrcaError("orca %s 回報錯誤" % " ".join(args[:3]))
+        return data.get("result") or {}
+
+    # --- read-only commands -------------------------------------------------
+    def bots(self):
+        return [b["name"] for b in self.run("bot", "list").get("bots", [])]
+
+    def chats(self, bot):
+        return self.run("bot", "chats", "--bot", bot, "--all").get("chats", [])
+
+    def items(self, bot):
+        out, cursor = [], None
+        for _ in range(1000):
+            args = ["bot", "item", "list", "--bot", bot, "--all", "--limit", "100"]
+            if cursor:
+                args += ["--cursor", cursor]
+            page = self.run(*args)
+            out.extend(page.get("items", []))
+            cursor = page.get("nextCursor")
+            if not cursor or not page.get("items"):
+                break
+        return out
+
+    def events(self, number, after=None):
+        """All events of an item after `after` (or from the start)."""
+        out, cursor = [], after
+        for _ in range(1000):
+            args = ["bot", "item", "show", str(number)]
+            if cursor:
+                args += ["--after", cursor]
+            page = self.run(*args)
+            evs = page.get("events", [])
+            out.extend(evs)
+            cursor = page.get("nextCursor")
+            if not cursor or not evs:
+                break
+        return out
+
+    def inbox(self):
+        return self.run("orchestration", "inbox", "--full", "--limit", "1000000").get("messages", [])
