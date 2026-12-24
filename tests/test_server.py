@@ -78,6 +78,10 @@ class DatabaseTest(unittest.TestCase):
         conn.execute("UPDATE items SET updated_at=updated_at")
         return conn
 
+    def test_a_very_large_item_number_is_just_not_found(self):
+        for digits in (19, 30, 5000):
+            self.assertEqual(self.status("/api/item/" + "9" * digits)[0], 404, digits)
+
     def test_reading_does_no_schema_work(self):
         with mock.patch.object(store, "connect", side_effect=AssertionError("schema work")):
             self.assertEqual([self.status(p)[0] for p in self.PAGES], [200, 200, 200, 200, 404])

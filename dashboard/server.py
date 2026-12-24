@@ -158,7 +158,7 @@ def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH):
                     conn.close()
             if url.path.startswith("/api/item/"):
                 num = url.path[len("/api/item/"):]
-                if not (num.isascii() and num.isdigit()):
+                if not (num.isascii() and num.isdigit() and len(num) <= 18):  # what SQLite can hold
                     return self._send(404, {"error": "not found"})
                 conn = store.connect_readonly(db_path)
                 try:

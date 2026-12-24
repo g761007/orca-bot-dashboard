@@ -62,6 +62,19 @@ class OrcaCliTest(unittest.TestCase):
             result = OrcaCli().run("bot", "list")
         self.assertEqual(result, {"args": ["bot", "list", "--json"], "orca_vars": []})
 
+    def test_no_name_or_position_can_become_an_option(self):
+        calls = []
+        cli = OrcaCli(self.fake)
+        cli.run = lambda *args: calls.append(args) or {
+            "items": [1], "events": [1], "nextCursor": "--cursor-x" if len(calls) % 2 else None}
+        cli.chats("--environment=x")
+        calls.clear()
+        cli.items("--environment=x")
+        cli.events(7, after="--e1")
+        self.assertEqual([[a for a in args if a.startswith("--") and "x" in a or "e1" in a] for args in calls],
+                         [["--bot=--environment=x"], ["--bot=--environment=x", "--cursor=--cursor-x"],
+                          ["--after=--e1"], ["--after=--cursor-x"]])
+
 
 if __name__ == "__main__":
     unittest.main()
