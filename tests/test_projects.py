@@ -68,6 +68,19 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual(PM.classify("星星規格 v1.4：配色"), ["星星"])
 
 
+    def test_english_and_japanese_titles(self):
+        pm = ProjectMap({"Acorn": [], "Birch": [], "メモ": ["memo-app"], "ひまわり": [], "星図": []})
+        for title, want in (
+            ("Acorn: fix the login", ["Acorn"]), ("Fix: the login of Acorn", ["Acorn"]), ("[Acorn] Fix login", ["Acorn"]),
+            ("Acorn's login", ["Acorn"]), ("Acorns and oaks", ["未分類"]), ("Acorn and Birch: icons", ["Acorn", "Birch"]),
+            ("Acorn：ログインを直す", ["Acorn"]), ("Acornのログインを直す", ["Acorn"]), ("【Birch】公開の準備", ["Birch"]),
+            ("メモ：検索", ["メモ"]), ("新しいメモを追加", ["メモ"]), ("メモ・ひまわり：共通の色", ["メモ", "ひまわり"]),
+            ("メモリの使用量を減らす", ["未分類"]), ("カメモの写真", ["未分類"]), ("メモー", ["未分類"]),  # katakana is one word
+            ("ひまわりの設定画面", ["ひまわり"]), ("新星図鑑", ["星図"]),  # no boundary to go by, as in Chinese
+        ):
+            self.assertEqual(pm.classify(title), want, title)
+
+
 class MaskedTitleTest(unittest.TestCase):
     def test_masking_a_title_does_not_move_the_item(self):
         for title, prs, want in (
@@ -100,6 +113,21 @@ class ShortTitleTest(unittest.TestCase):
             ("沒有前綴", "未分類", "沒有前綴"),
         ):
             self.assertEqual(PM.short_title(title, project), short, title)
+
+    def test_english_and_japanese_titles(self):
+        pm = ProjectMap({"Acorn": [], "Birch": [], "メモ": []})
+        for title, project, short in (
+            ("Acorn: fix the login", "Acorn", "fix the login"), ("Acorn login page", "Acorn", "login page"),
+            ("Acorn - Fix the login", "Acorn", "Fix the login"), ("Acorn and Birch: icons", "Birch", "icons"),
+            ("Acorn：ログインを直す", "Acorn", "ログインを直す"), ("Acorn と Birch：アイコン", "Birch", "アイコン"),
+            ("メモ・Birch：共通の色", "メモ", "共通の色"), ("メモ 検索画面", "メモ", "検索画面"),
+            # reads wrong without the name
+            ("Acorn's login page", "Acorn", "Acorn's login page"), ("Acorn for iPad", "Acorn", "Acorn for iPad"),
+            ("Acorn and Birch share a font", "Acorn", "Acorn and Birch share a font"),
+            ("Acornのログイン画面", "Acorn", "Acornのログイン画面"), ("メモを同期する", "メモ", "メモを同期する"),
+            ("Acorn -5 degrees", "Acorn", "-5 degrees"),
+        ):
+            self.assertEqual(pm.short_title(title, project), short, title)
 
 
 class ProjectFileTest(unittest.TestCase):

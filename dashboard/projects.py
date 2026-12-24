@@ -16,9 +16,10 @@ UNCATEGORIZED = "未分類"
 
 # Text before the first colon; "https://..." is a URL, not a prefix.
 _PREFIX_RE = re.compile(r"\s*([^：:\n]+)[：:](?!//)")
-_JOINER = r"(?:[\s、,，&＆+＋/／和與跟及]|\band\b)"
+_JOINER = r"(?:[\s、,，&＆+＋/／・和與跟及とや]|および|\band\b)"
 _JOINERS_RE = re.compile(_JOINER + "*", re.I)
-_CONTINUES_RE = re.compile(_JOINER + "|的", re.I)
+# What follows the name belongs to it: "A 的…", "A の…", "A's …", "A for …".
+_CONTINUES_RE = re.compile(_JOINER + r"|[的のはがをにでへも]|から|まで|['’]s\b|(?:or|of|for|in|on|to|with|vs|is|are|has)\b", re.I)
 
 
 class ProjectFileError(Exception):
@@ -26,10 +27,16 @@ class ProjectFileError(Exception):
 
 
 def _name_pattern(name):
-    """Match a name as a whole word. Chinese has no word boundary, so only an
-    ASCII letter or digit at either end of the name is guarded."""
-    left = r"(?<![A-Za-z0-9_\-])" if re.match(r"[A-Za-z0-9]", name) else ""
-    right = r"(?![A-Za-z0-9_\-])" if re.search(r"[A-Za-z0-9]$", name) else ""
+    """Match a name as a whole word. Chinese and Japanese have no spaces between
+    words, so only two kinds of letters at either end of the name are guarded:
+    ASCII letters and digits, and katakana, whose words are one run (メモ is not
+    in メモリ)."""
+    left = right = ""
+    for kind, run in (("[A-Za-z0-9]", r"[A-Za-z0-9_\-]"), ("[ァ-ヺー]", "[ァ-ヺー]")):
+        if re.match(kind, name):
+            left = "(?<!%s)" % run
+        if re.search(kind + "$", name):
+            right = "(?!%s)" % run
     return left + re.escape(name) + right
 
 
@@ -74,7 +81,7 @@ class ProjectMap:
             rest = title[prefix.end():]
         else:
             own = re.match(r"\s*" + _name_pattern(project), title, re.I)
-            rest = title[own.end():].lstrip() if own else ""
+            rest = re.sub(r"^\s*(?:[-–—|]\s+)?", "", title[own.end():]) if own else ""
             if _CONTINUES_RE.match(rest):  # "A 和 B ..." reads wrong without the A
                 rest = ""
         return clean_title(rest.strip() or title) or title
