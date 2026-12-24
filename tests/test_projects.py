@@ -192,6 +192,10 @@ class ProjectFileTest(unittest.TestCase):
         ):
             self.assertEqual(pm.classify(title), want, title)
         self.assertEqual(pm.classify("標題", ["acme/birch-app#1"]), ["Birch"])
+        with open(os.path.join(os.path.dirname(projects.DEFAULT_PATH), "projects.example.ini"), encoding="utf-8") as f:
+            text = f.read()
+        self.assertEqual(parse(text.replace("[projects]", "[專案]")).names, pm.names)
+        self.assertEqual(ProjectMap({"メモ": []}).classify("メモリ"), ["未分類"])
 
 
 if __name__ == "__main__":
