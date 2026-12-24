@@ -4,18 +4,18 @@
 
 *非官方專案；不是 Orca 專案製作的，也沒有獲得其背書，彼此沒有關係。*
 
-[English](README.md) · 繁體中文
+[English](README.md) · [日本語](README.ja.md) · 繁體中文
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png">
-  <img src="docs/screenshots/overview.png" alt="總覽：等你決定的問題、等待最久的工作、各狀態的件數和近七日活動">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/zh-TW/overview-dark.png">
+  <img src="docs/screenshots/zh-TW/overview.png" alt="總覽：等你決定的問題、等待最久的工作、各狀態的件數和近七日活動">
 </picture>
 
 它把這台電腦上每個 Orca bot 的工作項目（item）集中成一張清單，讓你看到哪些在等你、哪些停住了、完成了什麼。它只從 Orca 讀取，資料留在你的電腦上。
 
-- 介面目前**只有繁體中文**。
+- 頁面有**繁體中文、英文和日文**。預設依瀏覽器的語言，右上角的地球按鈕可以切換。項目的標題、備註和留言照原文顯示，不會翻譯。
 - 日、週、月和所有時間都依**你電腦的時區**。
-- **淺色和深色**：頁面跟著系統設定。右上角的圓形按鈕可以切換到另一種。
+- **淺色和深色**：頁面跟著系統設定。地球旁邊的按鈕可以切換到另一種。
 - 在 macOS 上用 **Orca 1.4.321** 測試過。其他系統沒有測試。
 
 ## 需求
@@ -82,8 +82,8 @@ make start
 ### 專案牆，`/wall`
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/wall-dark.png">
-  <img src="docs/screenshots/wall.png" alt="專案牆：一個專案一列，一種狀態一欄">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/zh-TW/wall-dark.png">
+  <img src="docs/screenshots/zh-TW/wall.png" alt="專案牆：一個專案一列，一種狀態一欄">
 </picture>
 
 - 一個專案一列，一種狀態一欄。有項目在等你的專案排在前面。
@@ -126,16 +126,16 @@ cp projects.example.ini projects.ini
 ```
 
 ```ini
-[專案]
+[projects]
 Acorn = acorn-ios, acorn_web
 Birch = birch-app
 Cedar =
 ```
 
-- 第一行必須是 `[專案]`。`=` 左邊是顯示的名稱，右邊是同一個專案的其他名稱，用逗號隔開。
+- 第一行是 `[projects]`，寫 `[專案]` 也可以，但同一個檔案只能用其中一個。`=` 左邊是顯示的名稱，右邊是同一個專案的其他名稱，用逗號隔開。
 - 依序判斷，找到就停：標題第一個冒號前面的名稱、整個標題裡的名稱、PR 的 repo、「未分類」。
 - 同一步找到兩個專案時，項目在兩邊都會出現，總數只算一次。
-- 英文不分大小寫，而且要是完整的一個字：`Cedar` 不會對到 `Cedarwood`，`Birch` 不會對到 `birch-app`。中文只要標題裡出現就算。
+- 英文不分大小寫，而且要是完整的一個字：`Cedar` 不會對到 `Cedarwood`，`Birch` 不會對到 `birch-app`。中文和日文的字之間沒有空格，只要標題裡出現就算。只有片假名的名稱要是完整的一個字：`メモ` 不會對到 `メモリ`。
 - 存檔後重新整理頁面就生效，不用重啟也不用同步，以前的項目也會跟著變。
 - 檔案有錯時，頁面會用紅字寫出是哪一行或哪個名稱。修好之前，專案牆和看板是空的，總覽把所有項目歸「未分類」。
 
@@ -151,7 +151,7 @@ Cedar =
   - 有名稱而且看起來像密碼的值，例如 `password=…`、`secret: …`、`api_key = …`、`--password …`、`密碼是 …`
 - **還是不要把金鑰或密碼貼進項目。** 遮蔽是依樣式判斷的，會有漏，例如沒有數字的密碼。如果貼過，請更換它：在 Orca 刪掉後，這裡還會留著。專案名稱、repo 名稱和其他文字都照原樣存。
 - **你的圖片：** `avatars/` 裡的檔案只會讀取，不會修改、複製或傳到別處。
-- **瀏覽器裡：** 頁面本身只存你選的淺色或深色，而且只在和系統設定不同時才存。瀏覽器的瀏覽記錄會留下頁面的網址和標題，專案看板的網址裡有專案名稱。如果瀏覽器有同步瀏覽記錄，也會傳到你的其他裝置。
+- **瀏覽器裡：** 頁面本身只存你選的語言，以及你選的淺色或深色（只在和系統設定不同時才存）。瀏覽器的瀏覽記錄會留下頁面的網址和標題，專案看板的網址裡有專案名稱。如果瀏覽器有同步瀏覽記錄，也會傳到你的其他裝置。
 - **留在這台電腦上：** 這個程式不會把任何資料傳到網路上。它只執行本機 `orca` 的讀取指令（`bot list`、`bot chats`、`bot item list`、`bot item show`、`orchestration inbox`），頁面也不會從其他網站載入東西。點 PR 連結時才會打開 GitHub。
 - **誰能打開：** 只聽 `127.0.0.1`，其他電腦連不到。你打開的其他網站讀不到頁面、不能在背後啟動同步，也不能把它嵌在自己的頁面裡。沒有登入功能：執行期間，這台電腦的每個帳號都能打開頁面。資料庫檔案只有你自己的帳號能讀（權限 0600），但沒有加密。
 - **怎麼刪除：** 停止服務，刪除 `data/` 資料夾（或你用 `DB` 指定的檔案，連同旁邊的 `-wal` 和 `-shm`）。下次同步只會取回 Orca 還保留的內容。
@@ -164,9 +164,9 @@ Cedar =
 make test
 ```
 
-單元測試只用虛構資料，不會呼叫真正的 `orca` 指令。另外有五個測試頁要用瀏覽器開：`tests/bots.test.html`、`tests/charts.test.html`、`tests/markdown.test.html`、`tests/pages.test.html` 和 `tests/theme.test.html`，分頁標題會顯示 `PASS` 或 `FAIL`。頁面的點擊操作沒有自動化測試。
+單元測試只用虛構資料，不會呼叫真正的 `orca` 指令。另外有六個測試頁要用瀏覽器開：`tests/bots.test.html`、`tests/charts.test.html`、`tests/language.test.html`、`tests/markdown.test.html`、`tests/pages.test.html` 和 `tests/theme.test.html`，分頁標題會顯示 `PASS` 或 `FAIL`。頁面的點擊操作沒有自動化測試。
 
-頁面的設計方式，以及顏色放在哪個檔案：[docs/DESIGN.md](docs/DESIGN.md)（英文）。
+頁面的設計方式、顏色和文字放在哪些檔案，以及怎麼新增一種語言：[docs/DESIGN.md](docs/DESIGN.md)（英文）。
 
 ## 疑難排解
 
