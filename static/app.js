@@ -2,13 +2,13 @@
 // Renders /api/view. All filtering, sorting and paging of the list is local.
 
 const STATUS = {
-  planned: { label: "已規劃", c: "#586980" },
-  in_progress: { label: "進行中", c: "#235BC2" },
-  waiting: { label: "等待中", c: "#905600" },
-  needs_you: { label: "待你處理", c: "#A63750" },
-  done: { label: "已完成", c: "#147359" },
-  canceled: { label: "已取消", c: "#626675" },
-  unknown: { label: "未知", c: "#8592a4" },
+  planned: { label: "已規劃", c: "var(--dim)" },
+  in_progress: { label: "進行中", c: "var(--blue)" },
+  waiting: { label: "等待中", c: "var(--gold)" },
+  needs_you: { label: "待你處理", c: "var(--red)" },
+  done: { label: "已完成", c: "var(--green)" },
+  canceled: { label: "已取消", c: "var(--dim)" },
+  unknown: { label: "未知", c: "var(--dim)" },
 };
 const OPEN = ["planned", "in_progress", "waiting", "needs_you"];
 const CLOSED = ["done", "canceled"];
@@ -71,7 +71,6 @@ async function syncNow() {
 function render() {
   const v = state.view;
   renderSyncLine(v.sync.syncing);
-  $("botcount").textContent = `${v.bots.length} 個 Bot`;
   $("projectbanner").hidden = !v.project_error && !v.project_file_missing;
   $("projectbanner").className = v.project_error ? "banner error" : "banner info";
   $("projectbanner").textContent = v.project_error
@@ -99,9 +98,8 @@ function renderSyncLine(syncing) {
   const s = state.view?.sync;
   const el = $("syncline");
   if (!s) return;
-  let txt = s.last_ok_at ? `${fmtDateTime(s.last_ok_at)} 同步` : "等待首次同步";
-  if (syncing) txt += "　·　同步中…";
-  el.textContent = `${txt}　·　本機時間`;
+  el.textContent = (s.last_ok_at ? `最後同步 ${fmtDateTime(s.last_ok_at)}` : "等待首次同步") + (syncing ? " · 同步中…" : "");
+  el.title = "時間都是這台電腦的本機時間";
   el.classList.toggle("stale", !!s.last_error);
   const banner = $("banner");
   if (s.last_error) {
@@ -126,7 +124,7 @@ function renderStats() {
   $("openmetrics").innerHTML = OPEN.map((s) => metric(STATUS[s].label, c[s], STATUS[s].c, `status:${s}`)).join("");
   $("periodtitle").textContent = `${p.label} 異動`;
   $("periodmetrics").innerHTML =
-    metric("新增", c.created, "#2853AF", "cond:created") +
+    metric("新增", c.created, "var(--blue)", "cond:created") +
     metric("已完成", c.done, STATUS.done.c, "cond:closed:done") +
     metric("已取消", c.canceled, STATUS.canceled.c, "cond:closed:canceled");
 }
@@ -271,15 +269,15 @@ function renderTrend() {
   const bw = (W - x0 - 6) / buckets.length;
   const barW = Math.min(12, bw * 0.34);
   const y = (n) => y0 - (n / top) * plotH;
-  let svg = `<svg viewBox="0 0 ${W} ${H}" font-size="10" fill="#53647a" role="img" aria-label="新增與結案趨勢">`;
-  for (let t = 0; t <= top; t += step) svg += `<path stroke="#e5ebf3" d="M${x0} ${y(t)}H${W - 6}"/><text x="4" y="${y(t) + 3}">${t}</text>`;
+  let svg = `<svg viewBox="0 0 ${W} ${H}" font-size="10" fill="currentColor" role="img" aria-label="新增與結案趨勢">`;
+  for (let t = 0; t <= top; t += step) svg += `<path stroke="currentColor" opacity=".2" d="M${x0} ${y(t)}H${W - 6}"/><text x="4" y="${y(t) + 3}">${t}</text>`;
   const labelEvery = Math.ceil(buckets.length / 16);
   buckets.forEach((b, i) => {
     const bx = x0 + i * bw;
     const cx = bx + bw / 2;
     if (i % labelEvery === 0) svg += `<text text-anchor="middle" x="${cx}" y="${y0 + 16}">${esc(b.label)}</text>`;
     if (b.future) return; // future periods are not drawn
-    if (!b.covered) { svg += `<rect x="${bx + 2}" y="${y0 - plotH}" width="${bw - 4}" height="${plotH}" fill="#f4f6f9"><title>${esc(b.label)}：無資料</title></rect>`; return; }
+    if (!b.covered) { svg += `<rect x="${bx + 2}" y="${y0 - plotH}" width="${bw - 4}" height="${plotH}" fill="currentColor" opacity=".08"><title>${esc(b.label)}：無資料</title></rect>`; return; }
     const tip = `${b.label}　新增 ${total(b.opened)}　結案 ${total(b.closed)}` +
       bots.filter((n) => b.opened[n] || b.closed[n]).map((n) => `\n${n}：新增 ${b.opened[n] || 0}、結案 ${b.closed[n] || 0}`).join("");
     svg += `<g class="b" tabindex="0" data-tip="${esc(tip)}"><rect class="hit" x="${bx}" y="${y0 - plotH}" width="${bw}" height="${plotH}" fill="transparent"/>`;
@@ -500,6 +498,8 @@ function openFromHash() {
 }
 window.addEventListener("hashchange", openFromHash);
 
+applyTheme();
+$("theme").onclick = switchTheme;
 showPane();
 loadView().then(() => { openFromHash(); syncNow(); });
 setInterval(() => { if (!document.hidden) loadView(); }, 60000);

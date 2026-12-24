@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>theme tests</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="../static/tokens.css">
+</head>
+<body>
+<!-- Dependency-free tests for static/theme.js with an invented system setting and storage. Open this
+     file in a browser (file:// is fine); the result is shown on the page and in document.title. -->
+<button id="theme"></button>
+<pre id="out"></pre>
+<script>
+"use strict";
+const system = { matches: false, addEventListener(type, fn) { this.changed = fn; } };
+window.matchMedia = () => system;
+const storage = {
+  data: { "dashboard.appearance": "dark", other: "x" }, refuse: false,
+  check() { if (this.refuse) throw new DOMException("refused", "SecurityError"); },
+  getItem(k) { this.check(); return this.data[k] ?? null; },
+  setItem(k, v) { this.check(); this.data[k] = String(v); },
+  removeItem(k) { this.check(); delete this.data[k]; },
+};
+Object.defineProperty(window, "localStorage", { value: storage });
+</script>
+<script src="../static/theme.js"></script>
+<script>
+"use strict";
+const results = [];
+const button = document.getElementById("theme");
+const now = () => ({
+  attribute: document.documentElement.dataset.theme ?? null, stored: storage.data["dashboard.appearance"] ?? null,
+  dark: getComputedStyle(document.documentElement).colorScheme === "dark", label: button.title,
+});
+function check(name, want) {
+  const got = now();
+  const bad = Object.keys(want).filter((k) => got[k] !== want[k]).map((k) => `${k}: ${got[k]}, not ${want[k]}`);
+  if (button.getAttribute("aria-label") !== button.title) bad.push("title and aria-label differ");
+  results.push({ name, bad: bad.join("; ") });
+}
+function start(stored, systemIsDark) { // what a new page finds
+  system.matches = systemIsDark;
+  storage.data = stored == null ? {} : { "dashboard.appearance": stored };
+  themeChoice = stored;
+  applyTheme();
+}
+
+check("a stored choice is used at the start", { attribute: "dark", stored: "dark", dark: true, label: "切換到淺色" });
+start(null, false);
+check("without a choice the system decides", { attribute: null, stored: null, label: "切換到深色" });
+switchTheme();
+check("a click changes to the other theme and keeps it", { attribute: "dark", stored: "dark", dark: true, label: "切換到淺色" });
+switchTheme();
+check("back to what the system has: nothing is kept", { attribute: null, stored: null, label: "切換到深色" });
+start("dark", true);
+check("a stored choice equal to the system is forgotten", { attribute: null, stored: null, label: "切換到淺色" });
+for (const odd of ["DARK", "", "null", "<b>"]) {
+  start(odd, false);
+  check(`other stored values are dropped: ${JSON.stringify(odd)}`, { attribute: null, stored: null });
+}
+start("light", true);
+system.matches = false; system.changed();
+check("the system changes to the chosen theme: the choice is forgotten", { attribute: null, stored: null, label: "切換到深色" });
+system.matches = true; system.changed();
+check("then the page follows the system again", { attribute: null, stored: null, label: "切換到淺色" });
+start(null, false);
+storage.refuse = true;
+switchTheme();
+check("without storage the choice still works on this page", { attribute: "dark", dark: true, label: "切換到淺色" });
+switchTheme();
+check("and can be taken back", { attribute: null, label: "切換到深色" });
+
+const fails = results.filter((r) => r.bad);
+document.getElementById("out").textContent = results.map((r) => (r.bad ? `FAIL ${r.name}\n     ${r.bad}` : `ok   ${r.name}`)).join("\n");
+document.title = fails.length ? `FAIL ${fails.length}/${results.length}` : `PASS ${results.length}`;
+</script>
+</body>
+</html>

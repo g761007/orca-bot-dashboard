@@ -5,7 +5,7 @@
 
 const WALL_COLUMNS = [["needs_you", 0.9], ["in_progress", 1.05], ["waiting", 2.1], ["planned", 0.8], ["closed", 1.15]];
 const WALL_CLOSED = { 7: "最近 7 天", 30: "最近 30 天", all: "全部" };
-const WALL_CLOSED_COLOR = "#147359";
+const WALL_CLOSED_COLOR = "var(--green)";
 // What the reader opened or folded, kept across the 60-second refresh.
 const wallUi = { folded: new Set(), expanded: new Set(), idle: new Set() };
 
@@ -34,7 +34,7 @@ const tabFromPath = () => ({ "/wall": "wall", "/project": "board" }[location.pat
 function showPane() {
   for (const el of document.querySelectorAll("[data-pane]")) el.hidden = !el.dataset.pane.split(" ").includes(state.tab);
   for (const a of $("tabs").querySelectorAll("a")) {
-    if (a.dataset.tab === state.tab) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    if (a.dataset.tab === (state.tab === "board" ? "wall" : state.tab)) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
   }
   const title = { overview: "團隊工作總覽", wall: "專案牆", board: state.boardProject || "專案" }[state.tab];
   $("pagetitle").textContent = title;

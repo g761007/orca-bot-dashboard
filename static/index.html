@@ -5,13 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>orca-bot-dashboard · 團隊工作總覽</title>
 <link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/tokens.css">
 <link rel="stylesheet" href="/static/style.css">
+<script src="/static/theme.js"></script>
 </head>
 <body>
 <header>
-  <svg viewBox="0 0 32 32" aria-hidden="true"><path fill="#80dcd6" d="M1 22Q11 23 16 4Q22 18 31 17Q23 31 1 22"/><path fill="white" d="M2 25Q14 30 30 20Q20 34 2 25"/></svg>
-  <b>orca-bot-dashboard</b><span>／　Bot 團隊</span>
-  <span class="push" id="syncline">載入中…</span>
+  <strong class="brand"><svg viewBox="0 0 30 30" aria-hidden="true"><path d="M4 22V14M14 22V5M24 22V10" stroke="currentColor" stroke-width="7" stroke-linecap="round"/></svg>orca-bot-dashboard</strong>
+  <nav id="tabs" aria-label="分頁"><a href="/" data-nav data-tab="overview">總覽</a><a href="/wall" data-nav data-tab="wall">專案牆</a></nav>
+  <small id="syncline" class="push">載入中…</small>
+  <button id="theme"></button>
 </header>
 <main>
   <div id="banner" class="banner" hidden></div>
@@ -19,8 +22,6 @@
   <section class="top">
     <a class="crumb" href="/wall" data-nav data-pane="board" hidden>‹ 專案牆</a>
     <h1 id="pagetitle" tabindex="-1">團隊工作總覽</h1>
-    <nav id="tabs" data-pane="overview wall" aria-label="分頁"><a href="/" data-nav data-tab="overview">總覽</a><a href="/wall" data-nav data-tab="wall">專案牆</a></nav>
-    <small id="botcount" data-pane="overview wall"></small>
     <nav id="ptabs" data-pane="board" aria-label="切換專案" hidden></nav>
     <div class="pane" data-pane="wall board" hidden>
       <div class="controls push">
