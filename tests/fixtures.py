@@ -1,4 +1,6 @@
 """Fictional Orca CLI data for tests. Nothing here comes from a real machine."""
+import os
+import time
 from datetime import datetime, timedelta, timezone
 
 TPE = timezone(timedelta(hours=8))
@@ -7,6 +9,18 @@ TPE = timezone(timedelta(hours=8))
 def ms(y, mo, d, h=0, mi=0):
     """Epoch ms of a Taipei wall-clock time."""
     return int(datetime(y, mo, d, h, mi, tzinfo=TPE).timestamp() * 1000)
+
+
+def use_zone(test, name):
+    """Give the test its own time zone, whatever the computer has, and restore it."""
+    def switch(tz):
+        if tz is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = tz
+        time.tzset()
+    test.addCleanup(switch, os.environ.get("TZ"))
+    switch(name)
 
 
 BOTS = ["Nova", "Atlas", "Muse", "Scout", "Builder", "Critic", "Sentinel", "Librarian", "Watchdog", "Nexus"]

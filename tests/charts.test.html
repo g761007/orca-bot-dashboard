@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>chart tests</title>
+<link rel="icon" href="data:,">
+</head>
+<body>
+<!-- Dependency-free tests for static/charts.js: a gap must never look like 0. Open this file in a
+     browser (file:// is fine); the result is shown on the page and in document.title. -->
+<pre id="out"></pre>
+<script>
+"use strict";
+// What charts.js takes from app.js.
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
+const PRIORITY = ["needs_you", "waiting", "in_progress", "planned"];
+const STATUS = Object.fromEntries(PRIORITY.map((s) => [s, { label: s }]));
+const botTag = (b) => esc(b);
+</script>
+<script src="../static/charts.js"></script>
+<script>
+"use strict";
+const results = [];
+function check(name, fn) {
+  let bad;
+  try { bad = fn(); } catch (e) { bad = "THROW " + e; }
+  results.push({ name, bad });
+}
+const draw = (html) => { const box = document.createElement("div"); box.innerHTML = html; return box; };
+const same = (got, want) => (JSON.stringify(got) === JSON.stringify(want) ? "" : `${JSON.stringify(got)}, not ${JSON.stringify(want)}`);
+const DAYS = ["12/18", "12/19", "12/20", "12/21", "12/22", "12/23", "12/24"];
+const lines = (values) => [...draw(spark(DAYS, values, "x")).querySelectorAll("polyline")].map((l) => l.getAttribute("points").split(" ").map((p) => p.split(",").map(Number)));
+
+check("seven known days are one line, 0 at the bottom and the highest day on top", () =>
+  same(lines([0, 1, 2, 4, 2, 1, 0]), [[[3, 27], [16, 21.5], [29, 16], [42, 5], [55, 16], [68, 21.5], [81, 27]]]));
+check("a gap breaks the line instead of drawing 0 or a bridge", () => {
+  const got = lines([1, 1, null, null, 1, 1, 1]);
+  return same(got.map((l) => l.map((p) => p[0])), [[3, 16], [55, 68, 81]]);
+});
+check("a known day between two gaps is a dot", () => {
+  const svg = draw(spark(DAYS, [null, 2, null, 1, 1, 1, 1], "x"));
+  return same([...svg.querySelectorAll("circle")].map((c) => +c.getAttribute("cx")), [16, 81]);
+});
+check("the last dot is on the last known day", () => {
+  const svg = draw(spark(DAYS, [1, 2, 3, null, null, null, null], "x"));
+  return same([...svg.querySelectorAll("circle")].map((c) => +c.getAttribute("cx")), [29]);
+});
+check("a last known day that stands alone is drawn once", () => {
+  const svg = draw(spark(DAYS, [1, 1, 1, null, null, null, 4], "x"));
+  return same([...svg.querySelectorAll("circle")].map((c) => +c.getAttribute("cx")), [81]);
+});
+check("fewer than two known days draw nothing", () =>
+  spark(DAYS, [null, null, null, null, null, null, 5], "x") + spark(DAYS, Array(7).fill(null), "x"));
+check("the label has every date with its value or 無資料", () =>
+  same(draw(spark(DAYS, [null, 0, 1, 2, 3, 4, 5], "<b>")).querySelector("svg").getAttribute("aria-label"),
+    "<b>：12/18 無資料、12/19 0、12/20 1、12/21 2、12/22 3、12/23 4、12/24 5"));
+
+check("the bar of a project divides its open items and leaves out empty statuses", () => {
+  const box = draw(mixBar({ needs_you: 1, waiting: 0, in_progress: 3, planned: 2 }));
+  return same([...box.querySelectorAll("i")].map((i) => [i.className, i.style.flexGrow]), [["st-needs_you", "1"], ["st-in_progress", "3"], ["st-planned", "2"]]);
+});
+check("no open items, no bar", () => mixBar({ needs_you: 0, waiting: 0, in_progress: 0, planned: 0 }));
+
+check("bands of the activity cells: 0, 1, 2-3, 4-7, 8 and more", () =>
+  same([0, 1, 2, 3, 4, 7, 8, 90].map(heatBand), [0, 1, 2, 2, 3, 3, 4, 4]));
+check("a day without data is a dash, a quiet day is 0", () => {
+  const strip = draw(heatStrip(DAYS, [null, 0, 1, 2, 4, 3, 8]));
+  const table = draw(heatTable(DAYS, ["A<b>"], { "A<b>": [null, 0, 1, 2, 4, 3, 8] }));
+  return same([...strip.querySelectorAll("b")].map((b) => b.textContent + b.className), ["—", "0heat-0", "1heat-1", "2heat-1", "4heat-2", "3heat-2", "8heat-4"]) ||
+    same([...table.querySelectorAll("td")].map((b) => b.textContent), ["—", "0", "1", "2", "4", "3", "8"]) || (table.querySelector("th b") ? "a name became HTML" : "");
+});
+
+const bucket = (label, created, done, covered = true, future = false) => ({ label, created, done, covered, future });
+check("trend: a known 0 has an empty bar, no data has a dash, the future has nothing", () => {
+  const box = draw(trendBars([bucket("a", null, null, false), bucket("b", 0, 4), bucket("c", null, null, false, true)]));
+  const cells = [...box.querySelectorAll(".bars>div")];
+  return same(cells.map((c) => [c.querySelector("span").textContent, [...c.querySelectorAll("i")].map((i) => i.style.getPropertyValue("--v"))]),
+    [["—", []], ["", ["0", "1"]], ["", []]]) ||
+    same(box.querySelector(".bars").getAttribute("aria-label"), "新增與結案：a 無資料；b 新增 0、結案 4");
+});
+check("trend: no bucket with data says 資料不足", () => same(draw(trendBars([bucket("a", null, null, false)])).textContent, "資料不足"));
+check("trend: 31 days keep every bar and label only some", () => {
+  const box = draw(trendBars(Array.from({ length: 31 }, (_, i) => bucket(`12/${i + 1}`, i, 1))));
+  const labels = [...box.querySelectorAll("small")].filter((s) => s.textContent.trim());
+  return same([box.querySelectorAll("i").length, labels.length], [62, 11]);
+});
+
+const fails = results.filter((r) => r.bad);
+document.getElementById("out").textContent = results.map((r) => (r.bad ? `FAIL ${r.name}\n     ${r.bad}` : `ok   ${r.name}`)).join("\n");
+document.title = fails.length ? `FAIL ${fails.length}/${results.length}` : `PASS ${results.length}`;
+</script>
+</body>
+</html>

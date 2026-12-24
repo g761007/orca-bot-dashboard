@@ -44,6 +44,14 @@ class OrcaCliTest(unittest.TestCase):
         with self.assertRaisesRegex(OrcaError, "ORCA_BIN"):
             self.find({"PATH": "/nonexistent"})
 
+    def test_a_wrong_orca_bin_says_what_to_set(self):
+        text = os.path.join(self.dir, "notes.txt")
+        with open(text, "w", encoding="utf-8") as f:
+            f.write("not a program")
+        for path in (os.path.join(self.dir, "missing"), text, self.dir):
+            with mock.patch.dict(os.environ, {"ORCA_BIN": path}), self.assertRaisesRegex(OrcaError, "ORCA_BIN"):
+                OrcaCli().run("bot", "list")
+
     def test_the_app_folders_belong_to_no_particular_user(self):
         self.assertEqual({p.replace(os.path.expanduser("~"), "~") for p in orca_cli._CANDIDATES},
                          {"/Applications/Orca.app/Contents/Resources/bin/orca",
@@ -53,6 +61,19 @@ class OrcaCliTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"ORCA_SESSION": "x", "ORCA_BIN": self.fake}):
             result = OrcaCli().run("bot", "list")
         self.assertEqual(result, {"args": ["bot", "list", "--json"], "orca_vars": []})
+
+    def test_no_name_or_position_can_become_an_option(self):
+        calls = []
+        cli = OrcaCli(self.fake)
+        cli.run = lambda *args: calls.append(args) or {
+            "items": [1], "events": [1], "nextCursor": "--cursor-x" if len(calls) % 2 else None}
+        cli.chats("--environment=x")
+        calls.clear()
+        cli.items("--environment=x")
+        cli.events(7, after="--e1")
+        self.assertEqual([[a for a in args if a.startswith("--") and "x" in a or "e1" in a] for args in calls],
+                         [["--bot=--environment=x"], ["--bot=--environment=x", "--cursor=--cursor-x"],
+                          ["--after=--e1"], ["--after=--cursor-x"]])
 
 
 if __name__ == "__main__":

@@ -7,7 +7,7 @@ import configparser
 import os
 import re
 
-from .privacy import mask_text, pr_ref_parts
+from .privacy import mask_text, mask_title, pr_ref_parts
 from .text import clean_title
 
 DEFAULT_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "projects.ini")
@@ -57,7 +57,7 @@ class ProjectMap:
 
         Judged on the masked title, so raw and stored titles give the same answer.
         """
-        title = mask_text(title)
+        title = mask_title(title)
         prefix = _PREFIX_RE.match(title)
         found = (prefix and self._find(prefix.group(1))) or self._find(title)
         if not found:

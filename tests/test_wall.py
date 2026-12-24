@@ -6,11 +6,11 @@ import unittest
 import urllib.request
 from http.server import ThreadingHTTPServer
 
-from dashboard import server, store, sync
+from dashboard import metrics, server, store, sync
 from dashboard.metrics import DAY_MS
 from dashboard.projects import ProjectMap
 from dashboard.wall import build_wall, waiting_note
-from tests.fixtures import FakeCli, ms, raw_event, raw_item
+from tests.fixtures import FakeCli, ms, raw_event, raw_item, use_zone
 
 NOW = ms(2026, 12, 17, 12)
 HOUR = 3600000
@@ -84,7 +84,16 @@ class TimeBoundaryTest(unittest.TestCase):
         row = lane(build([item(1, "waiting", complete=0)]), "Alpha")["cells"]["waiting"]["items"][0]
         self.assertEqual((row["since"], row["overdue"]), (None, False))
 
+    def test_closed_ranges_count_days_not_hours(self):
+        use_zone(self, "America/New_York")
+        for now, border in ((ms(2025, 3, 12), ms(2025, 3, 5, 1)),     # clocks went forward: 167 hours
+                            (ms(2025, 11, 6, 1), ms(2025, 10, 30))):  # clocks went back: 169 hours
+            items = [item(1, "done", closed=border), item(2, "done", closed=border - 1)]
+            w = build_wall({"items": items, "events": {}}, now, PM)
+            self.assertEqual(numbers(w["idle"][0]["closed"]), [1])
+
     def test_closed_ranges(self):
+        use_zone(self, "Asia/Taipei")
         items = [
             item(1, "done", closed=NOW - 7 * DAY_MS + MINUTE), item(2, "done", closed=NOW - 7 * DAY_MS),
             item(3, "done", closed=NOW - 7 * DAY_MS - MINUTE), item(4, "canceled", closed=NOW - 30 * DAY_MS + MINUTE),
@@ -205,7 +214,14 @@ class WallApiTest(unittest.TestCase):
         row = json.loads(raw)["lanes"][0]["cells"]["waiting"]["items"][0]
         self.assertEqual(row["note"], "等 ~/x 的結果 <b>")  # data; the page escapes it
         self.assertNotIn("PRIVATE-COMMENT", raw)
-        self.assertNotIn("的結果", self.get("/api/view").decode())  # the overview has no notes
+        view = self.get("/api/view").decode()  # shows the same reason under 等待最久
+        self.assertEqual(json.loads(view)["priority"]["waiting"][0]["note"], row["note"])
+        self.assertNotIn("PRIVATE-COMMENT", view)
+
+    def test_the_charts_follow_the_bot_filter(self):
+        for bot, waiting in (("", 1), ("Builder", 1), ("Nova", 0)):
+            week = json.loads(self.get("/api/wall?bot=" + bot))["week"]
+            self.assertEqual(sum(n or 0 for n in week["entered"]["waiting"]), waiting, bot)
 
     def test_wall_url_serves_the_page(self):
         self.assertEqual(self.get("/wall"), self.get("/"))
@@ -234,6 +250,7 @@ class WallApiTest(unittest.TestCase):
         os.remove(self.ini)
         v, w = json.loads(self.get("/api/view")), json.loads(self.get("/api/wall"))
         self.assertEqual((v["project_error"], v["project_file_missing"]), (None, True))
+        self.assertEqual(v["zone"], metrics.local_zone())
         self.assertEqual({i["number"]: i["projects"] for i in v["items"]}, {1: ["未分類"], 2: ["widget"]})
         self.assertEqual([l["name"] for l in w["lanes"]], ["widget", "未分類"])
         b = json.loads(self.get("/api/board?name=widget"))

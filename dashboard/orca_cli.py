@@ -8,6 +8,7 @@ _CANDIDATES = (
     "/Applications/Orca.app/Contents/Resources/bin/orca",
     os.path.expanduser("~/Applications/Orca.app/Contents/Resources/bin/orca"),
 )
+CHILD_UMASK = -1  # -1 leaves it as it is
 
 
 class OrcaError(Exception):
@@ -43,10 +44,12 @@ class OrcaCli:
         try:
             proc = subprocess.run(
                 cmd, capture_output=True, text=True, timeout=self.timeout,
-                env=_plain_env(), stdin=subprocess.DEVNULL,
+                env=_plain_env(), stdin=subprocess.DEVNULL, umask=CHILD_UMASK,
             )
         except subprocess.TimeoutExpired:
             raise OrcaError("orca %s 逾時" % args[0])
+        except OSError as e:  # the path is wrong, or not a program
+            raise OrcaError("執行不了 %s（%s）；請把 ORCA_BIN 設成 orca 執行檔的完整路徑" % (self.binary, e.strerror))
         if proc.returncode != 0:
             raise OrcaError("orca %s 失敗（exit %d）" % (" ".join(args[:3]), proc.returncode))
         try:
@@ -58,18 +61,19 @@ class OrcaCli:
         return data.get("result") or {}
 
     # --- read-only commands -------------------------------------------------
+    # "--bot=" + name: a name that begins with "--" must not become an option.
     def bots(self):
         return [b["name"] for b in self.run("bot", "list").get("bots", [])]
 
     def chats(self, bot):
-        return self.run("bot", "chats", "--bot", bot, "--all").get("chats", [])
+        return self.run("bot", "chats", "--bot=" + bot, "--all").get("chats", [])
 
     def items(self, bot):
         out, cursor = [], None
         for _ in range(1000):
-            args = ["bot", "item", "list", "--bot", bot, "--all", "--limit", "100"]
+            args = ["bot", "item", "list", "--bot=" + bot, "--all", "--limit", "100"]
             if cursor:
-                args += ["--cursor", cursor]
+                args.append("--cursor=" + cursor)
             page = self.run(*args)
             out.extend(page.get("items", []))
             cursor = page.get("nextCursor")
@@ -83,7 +87,7 @@ class OrcaCli:
         for _ in range(1000):
             args = ["bot", "item", "show", str(number)]
             if cursor:
-                args += ["--after", cursor]
+                args.append("--after=" + cursor)
             page = self.run(*args)
             evs = page.get("events", [])
             out.extend(evs)

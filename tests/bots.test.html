@@ -2,71 +2,115 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>bot colour tests</title>
+<title>bot face tests</title>
 <link rel="icon" href="data:,">
+<link rel="stylesheet" href="../static/tokens.css">
 </head>
 <body>
-<!-- Dependency-free tests for the bot colours in static/wall.js. Open this file in a browser
+<!-- Dependency-free tests for the bot faces in static/faces.js. Open this file in a browser
      (file:// is fine); the result is shown on the page and in document.title
      ("PASS n" or "FAIL n/m"). -->
 <pre id="out"></pre>
-<script src="../static/wall.js"></script>
+<script src="../static/faces.js"></script>
 <script>
 "use strict";
 const results = [];
-function check(name, fn) {
+async function check(name, fn) {
   let bad;
-  try { bad = fn(); } catch (e) { bad = "THROW " + e; }
+  try { bad = await fn(); } catch (e) { bad = "THROW " + e; }
   results.push({ name, bad });
 }
-const canvas = document.createElement("canvas");
-canvas.width = canvas.height = 1;
-const ctx = canvas.getContext("2d", { willReadFrequently: true });
-function rgb(color) {
-  ctx.fillStyle = "#010203"; // stays when the browser cannot read the colour
-  ctx.fillStyle = color;
-  if (ctx.fillStyle === "#010203") throw new Error("not a colour: " + color);
-  ctx.fillRect(0, 0, 1, 1);
-  return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3);
-}
-const luminance = (color) => rgb(color).map((v) => v / 255)
-  .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
-  .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
-function contrast(a, b) {
-  const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p);
-  return (x + 0.05) / (y + 0.05);
-}
-const distance = (a, b) => Math.hypot(...rgb(a).map((v, i) => v - rgb(b)[i]));
+const pairs = (names) => names.map((n) => { const t = faceTraits.get(n.normalize("NFC")); return `${n} ${t.color}/${t.feature}`; });
+const draw = (html) => { const box = document.createElement("div"); box.innerHTML = html; return box; };
+const numbered = (n, from = 1) => Array.from({ length: n }, (_, i) => `Bot ${i + from}`);
+const TEAM = ["Dune 4/13", "Finch 8/8", "Koru 5/9", "Lumo 6/0", "Nori 7/4", "Otti 3/1", "Pavo 11/10", "Quill 9/14",
+  "Rill 0/12", "Sora 10/2", "Tavi 1/6", "Wren 2/7"];
+const teamNames = TEAM.map((t) => t.split(" ")[0]);
+const ODD = ["小幫手", "🤖", "constructor", "__proto__", "a\"b<c>'d;e", "<img src=x onerror=alert(1)>", "\"><script>alert(1)<\/script>",
+  "'+alert(1)+'", ") url(x", " ", "", "x".repeat(500), "é", "a/b", "..", "%2e"];
 
-const known = ["Nexus", "Nova", "Atlas", "Muse", "Scout", "Builder", "Critic", "Sentinel", "Watchdog", "Librarian", "Pixel", "Balance"];
-const numbered = Array.from({ length: 300 }, (_, i) => `Bot ${i + 1}`);
-const odd = ["Ada", "ada", "小幫手", "🤖", "constructor", "toString", "__proto__", "a\"b<c>'d;e", " ", "", "x".repeat(500)];
+(async () => {
+  await check("the test team gets the colours and features of the design", () => {
+    assignFaces(teamNames);
+    return pairs(teamNames).filter((p, i) => p !== TEAM[i]).join();
+  });
+  await check("the order in which the names arrive does not matter", () => {
+    faceTraits.clear();
+    assignFaces([...teamNames].reverse());
+    return pairs(teamNames).filter((p, i) => p !== TEAM[i]).join();
+  });
+  await check("a bot that joins later changes nobody's face, and gets what is free", () => {
+    assignFaces([...teamNames, "Abel"]);
+    const abel = faceTraits.get("Abel");
+    const same = teamNames.map((n) => faceTraits.get(n).feature).includes(abel.feature);
+    return pairs(teamNames).join() !== TEAM.join() ? "a face changed" : same ? "its features are taken" : "";
+  });
+  await check("12 bots have 12 colours and 16 bots have 16 kinds of features", () => {
+    faceTraits.clear();
+    assignFaces(numbered(16));
+    const all = [...faceTraits.values()];
+    return new Set(all.slice(0, 12).map((t) => t.color)).size !== 12 ? "colours repeat"
+      : new Set(all.map((t) => t.feature)).size !== 16 ? "features repeat" : "";
+  });
+  await check("a team of 200 works: every colour is used again and again, evenly", () => {
+    assignFaces(numbered(200));
+    const count = Array(12).fill(0);
+    faceTraits.forEach((t) => { count[t.color] += 1; });
+    return Math.max(...count) - Math.min(...count) > 1 ? count.join() : "";
+  });
+  await check("both ways of writing an accent are the same bot", () => {
+    faceTraits.clear();
+    assignFaces(["e\u0301", "\u00e9"]);
+    return faceTraits.size === 1 && face("e\u0301") === face("\u00e9") ? "" : "two faces";
+  });
+  await check("no part of a name gets into the HTML", () => {
+    faceTraits.clear();
+    assignFaces(ODD);
+    const shape = (html) => html.replace(/[\d.-]+/g, "0").replace(/ d="[^"]*"/g, "");
+    return ODD.filter((n) => {
+      const html = face(n), box = draw(html), el = box.firstElementChild;
+      return box.childNodes.length !== 1 || el.className !== "face" || box.querySelector("script, img, a") ||
+        [...box.querySelectorAll("*")].some((e) => [...e.attributes].some((a) => /^on|href|src/.test(a.name))) ||
+        !/^--size:28px;--tile:var\(--face-\d+\)$/.test(el.getAttribute("style")) || (n.length > 2 && html.includes(n)) || /NaN|undefined/.test(shape(html));
+    }).join(" | ");
+  });
+  await check("an unknown sender has no face and takes none", () => {
+    const before = faceTraits.size, box = draw(face("未知"));
+    return box.textContent === "?" && !box.querySelector("svg") && faceTraits.size === before ? "" : box.innerHTML;
+  });
+  await check("the page's own helper takes no face from the team", () => {
+    const before = faceTraits.size;
+    return draw(helperFace(3)).querySelector("svg") && faceTraits.size === before ? "" : "took one";
+  });
 
-check("known bots keep their colour", () => {
-  const bad = known.filter((n) => !/^#[0-9A-F]{6}$/.test(botColor(n)));
-  return new Set(known.map(botColor)).size === known.length ? bad.join() : "two share a colour";
-});
-check("an unknown sender stays gray", () => (botColor("未知") === "#8592a4" ? "" : botColor("未知")));
-check("other names get a computed colour that is safe in a style attribute", () =>
-  [...numbered, ...odd].filter((n) => !/^oklch\(0\.6 0\.12 \d{1,3}\)$/.test(botColor(n))).join());
-check("the same name gives the same colour, whatever was asked before", () => {
-  const before = odd.map(botColor);
-  numbered.forEach(botColor);
-  return odd.filter((n, i) => botColor(n) !== before[i]).join();
-});
-for (const [where, background] of [["white", "#ffffff"], ["the page background", "#f4f6f9"], ["a dark background", "#15273f"]]) {
-  check(`computed colours reach 3:1 on ${where}`, () =>
-    [...numbered, ...odd].filter((n) => contrast(botColor(n), background) < 3).join());
-}
-check("similar names are easy to tell apart", () => {
-  const team = numbered.slice(0, 8), close = [];
-  team.forEach((a, i) => team.slice(i + 1).forEach((b) => { if (distance(botColor(a), botColor(b)) < 30) close.push(`${a}/${b}`); }));
-  return close.join();
-});
+  // Pictures: an invented server that knows one good and three bad ones.
+  const canvas = document.createElement("canvas"); canvas.width = canvas.height = 4;
+  const good = await new Promise((done) => canvas.toBlob(done, "image/png"));
+  const asked = [];
+  window.fetch = async (url) => {
+    const name = new URL(url, "http://x").searchParams.get("name");
+    asked.push(name);
+    if (name === "Offline") throw new TypeError("no connection");
+    if (name === "Gone") return new Response("{}", { status: 404 });
+    return new Response(name === "a&b=c#d/e" ? good : new Blob([(await good.arrayBuffer()).slice(0, 20)], { type: "image/png" }));
+  };
+  faceTraits.clear();
+  assignFaces(["a&b=c#d/e", "Broken", "Gone", "Offline"]);
+  await check("only a picture that can be decoded replaces the drawn face", async () => {
+    const news = await loadPictures(["a&b=c#d/e", "Broken", "Gone", "Offline"]);
+    const kinds = ["a&b=c#d/e", "Broken", "Gone", "Offline"].map((n) => (draw(face(n)).querySelector("img") ? "picture" : "drawn")).join();
+    return news && kinds === "picture,drawn,drawn,drawn" ? "" : `${news} ${kinds}`;
+  });
+  await check("the server is asked for the exact name, and only once", async () => {
+    const news = await loadPictures(["a&b=c#d/e", "Broken"]);
+    return !news && asked.join("|") === "a&b=c#d/e|Broken|Gone|Offline" ? "" : asked.join("|");
+  });
+  await check("a bot with a picture keeps its place in the colours", () => (faceTraits.has("a&b=c#d/e") ? "" : "lost"));
 
-const fails = results.filter((r) => r.bad);
-document.getElementById("out").textContent = results.map((r) => (r.bad ? `FAIL ${r.name}\n     ${r.bad}` : `ok   ${r.name}`)).join("\n");
-document.title = fails.length ? `FAIL ${fails.length}/${results.length}` : `PASS ${results.length}`;
+  const fails = results.filter((r) => r.bad);
+  document.getElementById("out").textContent = results.map((r) => (r.bad ? `FAIL ${r.name}\n     ${r.bad}` : `ok   ${r.name}`)).join("\n");
+  document.title = fails.length ? `FAIL ${fails.length}/${results.length}` : `PASS ${results.length}`;
+})();
 </script>
 </body>
 </html>

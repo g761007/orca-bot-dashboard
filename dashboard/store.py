@@ -6,9 +6,17 @@ pruning; they are masked with privacy.mask_text before they get here. No message
 internal ids (message ids are kept as a one-way hash for upserts).
 """
 import json
+import os
+import shlex
 import sqlite3
+from urllib.parse import quote
 
 from .privacy import mask_text
+
+# Raise this when privacy.py gets new rules: every database is then masked again, once.
+MASK_VERSION = 1
+# How long to try again while another program has locked the database.
+WRITE_WAIT_S, READ_WAIT_S = 30, 5
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS bots (
@@ -79,17 +87,41 @@ _ADDED_COLUMNS = {
 }
 
 
-def connect(path):
-    conn = sqlite3.connect(path, timeout=30)
+# Every column with text from Orca that is masked when it is written. Names of bots and projects,
+# pull requests, statuses and message types are stored as they are.
+_MASKED_COLUMNS = {
+    "items": ("title", "description", "done_means", "links"),
+    "events": ("author", "text"),
+    "syncs": ("error",),
+}
+
+
+def connect(path, log=print):
+    """For the sync and the start. Creates the tables, or brings an older database up to date."""
+    conn = sqlite3.connect(path, timeout=WRITE_WAIT_S)
+    try:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.executescript(SCHEMA)
+        for table, cols in _ADDED_COLUMNS.items():
+            have = {r["name"] for r in conn.execute("PRAGMA table_info(%s)" % table)}
+            for name, decl in cols:
+                if name not in have:
+                    conn.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, name, decl))
+        conn.commit()
+        changed = mask_stored_texts(conn)
+        if changed is not None:
+            _drop_old_bytes(conn, path, changed, log)
+    except BaseException:
+        conn.close()
+        raise
+    return conn
+
+
+def connect_readonly(path):
+    """For answering the pages: no schema work, and nothing can be written."""
+    conn = sqlite3.connect("file:%s?mode=ro" % quote(os.path.abspath(path)), uri=True, timeout=READ_WAIT_S)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.executescript(SCHEMA)
-    for table, cols in _ADDED_COLUMNS.items():
-        have = {r["name"] for r in conn.execute("PRAGMA table_info(%s)" % table)}
-        for name, decl in cols:
-            if name not in have:
-                conn.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, name, decl))
-    conn.commit()
     return conn
 
 
@@ -111,8 +143,10 @@ def upsert_item(conn, row, now):
            ON CONFLICT(number) DO UPDATE SET bot=excluded.bot, title=excluded.title,
              status=excluded.status, created_at=excluded.created_at,
              updated_at=excluded.updated_at, last_activity_at=excluded.last_activity_at,
-             closed_at=excluded.closed_at, pr_refs=excluded.pr_refs,
-             -- an empty value from Orca never replaces stored content (pruning)
+             closed_at=excluded.closed_at,
+             -- an empty value from Orca never replaces stored content (pruning);
+             -- the pull requests come from the links, so they stay or change together
+             pr_refs=CASE WHEN excluded.links='[]' THEN items.pr_refs ELSE excluded.pr_refs END,
              description=COALESCE(NULLIF(excluded.description, ''), items.description,
                                   excluded.description),
              done_means=COALESCE(NULLIF(excluded.done_means, ''), items.done_means,
@@ -125,21 +159,71 @@ def upsert_item(conn, row, now):
     )
 
 
-def mask_stored_titles(conn):
-    """Mask titles that older versions stored raw; returns how many changed.
+def _mask_links(stored):
+    """The links column is JSON, so its texts are masked one by one. As in sync.parse_links, an
+    address that would have to be masked is no address any more."""
+    try:
+        links = json.loads(stored)
+    except ValueError:  # never written by this program, but it must not stop the rest
+        return mask_text(stored)
+    masked = [{key: value if not isinstance(value, str) or mask_text(value) == value
+               else None if key == "url" else mask_text(value) for key, value in link.items()} for link in links]
+    return stored if masked == links else json.dumps(masked, ensure_ascii=False)
 
-    The upsert alone is not enough: items Orca no longer lists never get one.
-    Nothing is written once every title is masked.
+
+def mask_stored_texts(conn):
+    """Mask what was stored under older rules, also for items Orca no longer has.
+
+    Done once per MASK_VERSION, which is kept in the file. All in one
+    transaction together with that number: an interrupted run leaves everything
+    as it was, and the next start begins again. Returns how many texts changed,
+    or None when there was nothing to look at: done before, or a new database.
     """
-    raw = [(mask_text(r["title"]), r["number"]) for r in conn.execute("SELECT number, title FROM items")
-           if mask_text(r["title"]) != (r["title"] or "")]
-    conn.executemany("UPDATE items SET title=? WHERE number=?", raw)
-    return len(raw)
+    def done():
+        return conn.execute("PRAGMA user_version").fetchone()[0] >= MASK_VERSION
+
+    if done():
+        return None
+    seen = changed = 0
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        if not done():  # another process may have been faster
+            for table, columns in _MASKED_COLUMNS.items():
+                for row in conn.execute("SELECT rowid AS id, %s FROM %s" % (", ".join(columns), table)).fetchall():
+                    seen += 1
+                    for column in columns:
+                        old = row[column]
+                        new = old and (_mask_links(old) if column == "links" else mask_text(old))
+                        if new != old:
+                            conn.execute("UPDATE %s SET %s=? WHERE rowid=?" % (table, column), (new, row["id"]))
+                            changed += 1
+            conn.execute("PRAGMA user_version=%d" % MASK_VERSION)
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+    return changed if seen else None
+
+
+def _drop_old_bytes(conn, path, changed, log):
+    """SQLite leaves replaced text in unused parts of its file and in -wal. This writes the file anew.
+
+    The masking is valid without it, so a failure is no reason to stop, only to say what is left to do.
+    """
+    done = "已依新規則重新遮蔽以前存的內容（改了 %d 段）" % changed
+    try:
+        conn.execute("VACUUM")
+        if conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
+            raise sqlite3.OperationalError("另一個程式正開著資料庫")
+        log(done)
+    except sqlite3.Error as e:
+        log("%s，但檔案裡還留有舊的文字（%s）。請停止服務，確認磁碟空間足夠後執行一次：sqlite3 %s %s" % (
+            done, e, shlex.quote(os.path.abspath(path)), shlex.quote("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")))
 
 
 def item_sync_state(conn, number):
     r = conn.execute(
-        "SELECT item_last_event_id, events_cursor, events_complete, content_synced "
+        "SELECT item_last_event_id, events_cursor, events_complete, content_synced, first_seen "
         "FROM items WHERE number=?",
         (number,),
     ).fetchone()
@@ -167,12 +251,25 @@ def insert_events(conn, number, events):
     return added
 
 
-def mark_events_synced(conn, number, item_last_event_id, cursor):
+def mark_events_read(conn, number, last_event_id, cursor):
+    """Returns whether the history is complete: the event Orca names as the last one is stored here.
+
+    An answer can be empty or stop early. What it lacks must not pass for a
+    history in which nothing happened.
+    """
+    whole = last_event_id is None or bool(conn.execute(
+        "SELECT 1 FROM events WHERE item_number=? AND event_id=?", (number, last_event_id)).fetchone())
     conn.execute(
         "UPDATE items SET item_last_event_id=?, events_cursor=COALESCE(?, events_cursor), "
-        "events_complete=1, content_synced=1 WHERE number=?",
-        (item_last_event_id, cursor, number),
+        "events_complete=?, content_synced=MAX(content_synced, ?) WHERE number=?",
+        (last_event_id, cursor, whole, whole, number),
     )
+    return whole
+
+
+def mark_events_unread(conn, number, last_event_id):
+    """Orca has something new for this item, but it could not be read. What is stored stays."""
+    conn.execute("UPDATE items SET item_last_event_id=?, events_complete=0 WHERE number=?", (last_event_id, number))
 
 
 def upsert_message(conn, m, now):
@@ -217,14 +314,22 @@ def load_all(conn):
     events = {}
     for r in conn.execute(
         # The only event text loaded here: why an item was set to waiting (project wall).
-        "SELECT item_number, event_id, kind, actor_kind, at, from_status, to_status, "
+        "SELECT item_number, event_id, kind, actor_kind, at, from_status, to_status, author, "
         "CASE WHEN kind='status' AND to_status='waiting' THEN text END AS note "
         "FROM events ORDER BY item_number, at, event_id"
     ):
         events.setdefault(r["item_number"], []).append(dict(r))
     messages = [dict(r) for r in conn.execute("SELECT * FROM messages")]
-    syncs = [dict(r) for r in conn.execute("SELECT * FROM syncs ORDER BY id DESC LIMIT 50")]
+    # The last good sync can be older than the last 50 when Orca was closed for a while.
+    syncs = [dict(r) for r in conn.execute(
+        "SELECT * FROM syncs WHERE id > (SELECT MAX(id) FROM syncs) - 50 "
+        "OR id = (SELECT MAX(id) FROM syncs WHERE ok=1) ORDER BY id DESC")]
     return {"bots": bots, "items": items, "events": events, "messages": messages, "syncs": syncs}
+
+
+def is_bot(conn, name):
+    return bool(conn.execute("SELECT EXISTS(SELECT 1 FROM bots WHERE name=?) OR EXISTS(SELECT 1 FROM items WHERE bot=?)",
+                             (name, name)).fetchone()[0])
 
 
 def load_item_content(conn, number):

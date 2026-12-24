@@ -1,14 +1,15 @@
-"""Pure functions that turn stored rows into the page's view model."""
-from datetime import date, datetime, timedelta, timezone
+"""Functions that turn stored rows into the page's view model.
 
-from .privacy import mask_text, pr_url
+Days, weeks and months are those of the computer's own time zone. A naive
+datetime means exactly that, and also knows days of 23 or 25 hours.
+"""
+import math
+import os
+from bisect import bisect_right
+from datetime import date, datetime, timedelta
+
+from .privacy import mask_title, pr_url
 from .projects import UNCATEGORIZED
-
-try:
-    from zoneinfo import ZoneInfo
-    TZ = ZoneInfo("Asia/Taipei")
-except Exception:  # Taiwan has no DST; a fixed offset is equivalent
-    TZ = timezone(timedelta(hours=8), "Asia/Taipei")
 
 OPEN_STATUSES = ("planned", "in_progress", "waiting", "needs_you")
 CLOSED_STATUSES = ("done", "canceled")
@@ -16,16 +17,33 @@ ALL_STATUSES = OPEN_STATUSES + CLOSED_STATUSES
 DESIGN_BOT_ORDER = ("Nexus", "Nova", "Atlas", "Muse", "Scout", "Builder",
                     "Critic", "Sentinel", "Watchdog", "Librarian")
 STALL_DAYS = 3
-DAY_MS = 86400000
+DAY_MS = 86400000  # for time that has passed; a calendar day can be shorter or longer
 
 
 # --- time helpers -----------------------------------------------------------
+def local_zone():
+    """Name of the zone the functions below use, such as "Europe/Paris".
+
+    The page shows its times in this zone, so both agree on the day. A name the
+    browser does not know makes the page use the browser's own zone.
+    """
+    tz = os.environ.get("TZ")
+    path = os.path.realpath("/etc/localtime") if tz is None else tz.lstrip(":") or "UTC"
+    return path.rpartition("zoneinfo/")[2]
+
+
 def local_date(ms):
-    return datetime.fromtimestamp(ms / 1000, TZ).date()
+    return datetime.fromtimestamp(ms / 1000).date()
 
 
 def date_start_ms(d):
-    return int(datetime(d.year, d.month, d.day, tzinfo=TZ).timestamp() * 1000)
+    return int(datetime(d.year, d.month, d.day).timestamp() * 1000)
+
+
+def days_before_ms(ms, days):
+    """The same time on the clock, `days` calendar days earlier."""
+    seconds, rest = divmod(ms, 1000)
+    return int((datetime.fromtimestamp(seconds) - timedelta(days=days)).timestamp()) * 1000 + rest
 
 
 def _add_months(d, n):
@@ -92,8 +110,9 @@ def closed_at(item, events):
 
 def last_activity(item, events):
     """Latest event time; falls back to Orca's lastActivityAt, then updatedAt."""
-    if item.get("events_complete") and events:
-        return max(e["at"] for e in events if e.get("at") is not None)
+    times = [e["at"] for e in events or [] if e.get("at") is not None]
+    if item.get("events_complete") and times:
+        return max(times)
     return item.get("last_activity_at") or item.get("updated_at")
 
 
@@ -102,6 +121,108 @@ def is_stalled(status, last_activity_ms, now_ms, days=STALL_DAYS):
     if status in CLOSED_STATUSES or last_activity_ms is None:
         return False
     return now_ms - last_activity_ms >= days * DAY_MS
+
+
+def last_ok_sync(data):
+    return next((s for s in data.get("syncs", ()) if s["ok"] == 1), None)
+
+
+# --- what the stored history can tell -----------------------------------------
+def entered_status(event):
+    """The status this event puts its item into, or None. A new note on the same status is no entry."""
+    if event.get("kind") == "made" or (event.get("kind") == "status"
+                                       and event.get("from_status") != event.get("to_status")):
+        return event.get("to_status")
+    return None
+
+
+def missing_items(items):
+    """Spans of time, [(start, end)] in ms, with work of items that are not stored here.
+
+    Orca numbers items one after the other, so a missing number is an item that
+    was gone before a sync could see it: made after the item before it, and
+    gone when the item after it was first seen.
+    """
+    spans, number, created = [], 0, 0
+    for it in sorted(items, key=lambda i: i["number"]):
+        if it["number"] > number + 1:
+            spans.append((created, it.get("first_seen") or math.inf))
+        number, created = it["number"], it.get("created_at") or created
+    return spans
+
+
+def missing_history(items, events):
+    """The same for stored items of which some events are not here, or have no time."""
+    spans = []
+    for it in items:
+        evs, created = events.get(it["number"]) or [], it.get("created_at") or 0
+        if not evs or any(e.get("at") is None for e in evs):
+            spans.append((created, math.inf))
+            continue
+        if evs[0].get("kind") != "made":  # Orca had removed the earlier ones
+            spans.append((created, evs[0]["at"]))
+        if not it.get("events_complete"):  # the later ones could not be read yet
+            spans.append((evs[-1]["at"], math.inf))
+    return spans
+
+
+def first_known_ms(items):
+    return min((i["created_at"] for i in items if i.get("created_at")), default=None)
+
+
+def is_known(start_ms, end_ms, first_ms, last_ms, missing):
+    """Whether a count of 0 in [start, end) really means 0; if not, a chart shows a gap."""
+    return (first_ms is not None and end_ms > first_ms and start_ms <= last_ms
+            and all(end < start_ms or start >= end_ms for start, end in missing))
+
+
+def week_charts(data, now_ms, bot=None, roster=()):
+    """Counts per local date for the seven dates that end with the last successful sync.
+
+    entered: distinct items that entered a status ("closed" by closing time).
+    activity: status changes and comments by the bots in roster. None is a gap.
+    """
+    last = last_ok_sync(data)
+    last_ms = last["finished_at"] if last else now_ms
+    end = local_date(last_ms) + timedelta(days=1)
+    days = [end - timedelta(days=n) for n in range(7, 0, -1)]
+    borders = [date_start_ms(d) for d in days + [end]]
+
+    def day_of(ms):
+        return bisect_right(borders, ms) - 1 if ms is not None and borders[0] <= ms < borders[-1] else None
+
+    items = [i for i in data["items"] if not bot or (i.get("bot") or "未知") == bot]
+    entered = {s: [set() for _ in days] for s in OPEN_STATUSES + ("closed",)}
+    activity = {name: [0] * len(days) for name in roster}
+    for it in items:
+        evs = data["events"].get(it["number"], [])
+        day = day_of(closed_at(it, evs))
+        if day is not None:
+            entered["closed"][day].add(it["number"])
+        for e in evs:
+            day = day_of(e.get("at"))
+            if day is None:
+                continue
+            status = entered_status(e)
+            if status in OPEN_STATUSES:
+                entered[status][day].add(it["number"])
+            if (status or e.get("kind") == "commented") and e.get("author") in activity:
+                activity[e["author"]][day] += 1
+
+    gone, first_ms = missing_items(data["items"]), first_known_ms(data["items"])
+    gone_or_partial = gone + missing_history(items, data["events"])
+
+    def known(missing):
+        return [is_known(a, b, first_ms, last_ms, missing) for a, b in zip(borders, borders[1:])]
+
+    items_known, events_known = known(gone), known(gone_or_partial)
+    return {
+        "days": ["%d/%d" % (d.month, d.day) for d in days],
+        "entered": {s: [len(n) if ok else None for n, ok in zip(sets, items_known if s == "closed" else events_known)]
+                    for s, sets in entered.items()},
+        "activity": {name: [n if ok else None for n, ok in zip(counts, events_known)]
+                     for name, counts in activity.items()},
+    }
 
 
 def bot_order(bots, item_bots):
@@ -158,7 +279,7 @@ def build_view(data, now_ms, kind="month", anchor=None, trend="period", project_
         projects = project_map.classify(it.get("title"), it.get("pr_refs")) if project_map else [UNCATEGORIZED]
         rows.append({
             "number": it["number"],
-            "title": mask_text(it.get("title")),
+            "title": mask_title(it.get("title")),
             "bot": it.get("bot") or "未知",
             "project": "、".join(projects),  # for display and sorting
             "projects": projects,
@@ -201,8 +322,6 @@ def build_view(data, now_ms, kind="month", anchor=None, trend="period", project_
                                     -sum(m["cells"].values()), m["name"]))
 
     # needs attention
-    needs = [r for r in open_rows if r["status"] == "needs_you"]
-    needs_waits = [now_ms - r["status_since"] for r in needs if r["status_since"]]
     stalled = [r for r in open_rows if r["stalled"]]
     stall_ages = [now_ms - r["last_activity_at"] for r in stalled]
     msgs = data["messages"]
@@ -212,25 +331,24 @@ def build_view(data, now_ms, kind="month", anchor=None, trend="period", project_
         key=lambda m: m["created_at"] or 0,
     )
     attention = {
-        "needs_you": {"count": len(needs), "max_wait": max(needs_waits) if needs_waits else None,
-                      "unknown_waits": len(needs) - len(needs_waits)},
         "stalled": {"count": len(stalled), "max_age": max(stall_ages) if stall_ages else None,
                     "days": STALL_DAYS},
         "undelivered": {
             "count": len(undelivered),
-            "max_age": max((now_ms - m["created_at"] for m in undelivered if m["created_at"]), default=None),
             "rows": [{"bot": m["from_bot"] or "未知", "created_at": m["created_at"],
                       "type": m["type"]} for m in undelivered],
         },
     }
 
     # trend
-    coverage_start = min((r["created_at"] for r in rows if r["created_at"]), default=None)
+    last_ok = last_ok_sync(data)
+    known_until = last_ok["finished_at"] if last_ok else now_ms
+    coverage_start, missing = first_known_ms(items_raw), missing_items(items_raw)
     buckets = []
     for b_start, b_end, label in trend_buckets(kind, anchor, trend):
         bs, be = date_start_ms(b_start), date_start_ms(b_end)
         future = b_start > today
-        covered = coverage_start is not None and be > coverage_start and not future
+        covered = not future and is_known(bs, be, coverage_start, known_until, missing)
         opened, closed = {}, {}
         if covered:
             for r in rows:
@@ -242,13 +360,11 @@ def build_view(data, now_ms, kind="month", anchor=None, trend="period", project_
                         "covered": covered, "opened": opened, "closed": closed})
 
     syncs = data["syncs"]
-    last_ok = next((s for s in syncs if s["ok"] == 1), None)
     last_done = next((s for s in syncs if s["finished_at"] is not None), None)
     sync_info = {
         "last_ok_at": last_ok["finished_at"] if last_ok else None,
         "last_attempt_at": last_done["finished_at"] if last_done else None,
         "last_error": last_done["error"] if last_done and not last_done["ok"] else None,
-        "never_synced": last_done is None,
     }
 
     next_anchor = shift_anchor(kind, anchor, 1)
@@ -269,5 +385,6 @@ def build_view(data, now_ms, kind="month", anchor=None, trend="period", project_
         "project_matrix": proj_matrix,
         "attention": attention,
         "trend": {"buckets": buckets, "coverage_start": coverage_start},
+        "week": week_charts(data, now_ms, roster=bots),
         "sync": sync_info,
     }

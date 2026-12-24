@@ -1,9 +1,12 @@
 import json
+import math
 import os
 import tempfile
 import unittest
+from unittest import mock
 
-from dashboard import store, sync
+from dashboard import metrics, store, sync
+from dashboard.orca_cli import OrcaError
 from dashboard.sync import iso_to_ms, parse_event, parse_item, parse_message
 from tests.fixtures import FakeCli, ms, raw_event, raw_item, raw_message
 
@@ -121,6 +124,121 @@ class RunSyncTest(unittest.TestCase):
         self.assertEqual(len(data["items"]), 2)
         self.assertEqual(data["syncs"][0]["ok"], 0)
         self.assertEqual(data["syncs"][1]["ok"], 1)
+
+
+class IncompleteEventsTest(unittest.TestCase):
+    """The history of an item counts as complete only when the event Orca names as the last one is here."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.db = os.path.join(self.tmp.name, "t.sqlite3")
+        self.t = ms(2026, 12, 10, 9)
+        self.now = self.t + 60000
+        clock = mock.patch.object(sync, "now_ms", lambda: self.now)
+        clock.start()
+        self.addCleanup(clock.stop)
+        self.made = raw_event("e1", "made", self.t, {"status": "planned"})
+        self.moved = raw_event("e2", "status", self.t + 10, {"from": "planned", "to": "waiting", "note": "why"})
+        self.other = {2: [raw_event("e8", "made", self.t, {"status": "planned"})]}
+
+    def round(self, events, last="e2", links=None, activity=None):
+        """One sync in which Orca answers `events` for item 1 (an exception is raised). Returns the calls for it."""
+        items = {"Builder": [raw_item(1, "Builder", "A", "waiting", self.t, last_event=last, links=links,
+                                      updated=activity),
+                             raw_item(2, "Builder", "B", "planned", self.t, last_event="e8")]}
+
+        class Cli(FakeCli):
+            def events(self, number, after=None):
+                if isinstance(self.events_by_item[number], Exception):
+                    self.event_calls.append((number, after))
+                    raise self.events_by_item[number]
+                return super().events(number, after)
+
+        cli = Cli(items, {**self.other, 1: events}, [raw_message("m1", "x", "y", "2026-12-10T01:00:00Z", None)])
+        self.result = sync.run_sync(self.db, cli=cli, log=lambda *_: None)
+        return [after for number, after in cli.event_calls if number == 1]
+
+    def data(self):
+        conn = store.connect(self.db)
+        try:
+            return store.load_all(conn)
+        finally:
+            conn.close()
+
+    def item(self, number=1):
+        return next(i for i in self.data()["items"] if i["number"] == number)
+
+    def test_an_empty_answer_is_not_a_complete_history(self):
+        self.round([])
+        self.assertEqual((self.item()["events_complete"], self.item(2)["events_complete"]), (0, 1))
+        self.assertEqual(self.round([self.made, self.moved]), [None])  # soon tried again, from the start
+        self.assertEqual(self.item()["events_complete"], 1)
+        self.assertEqual(self.round([self.made, self.moved]), [])      # and then left alone
+
+    def test_an_answer_that_stops_early_is_not_complete_either(self):
+        self.round([self.made])
+        self.assertEqual(self.item()["events_complete"], 0)
+        self.assertEqual([e["event_id"] for e in self.data()["events"][1]], ["e1"])
+
+    def test_a_known_item_whose_new_events_cannot_be_read(self):
+        self.round([self.made], last="e1")
+        self.assertEqual(self.item()["events_complete"], 1)
+        self.round(OrcaError("orca bot item show 失敗（exit 1）"))
+        self.assertIn("失敗", self.result[1])
+        self.assertEqual(self.item()["events_complete"], 0)  # its latest change is missing, so nothing is claimed
+        self.assertEqual([e["event_id"] for e in self.data()["events"][1]], ["e1"])
+        self.round([self.made, self.moved])
+        self.assertEqual((self.result, self.item()["events_complete"]), ((True, None), 1))
+
+    def test_it_is_tried_often_at_first_and_then_only_now_and_then(self):
+        tries = []
+        for n in range(48):  # every 15 minutes for 12 hours
+            tries.append(bool(self.round([])))
+            self.now += 15 * 60000
+        self.assertEqual(tries[:8], [True] * 8)            # two hours: a short trouble is over by then
+        self.assertEqual(sum(tries[8:]), 5)                # afterwards every eighth round
+        self.assertEqual(self.item()["events_complete"], 0)
+        self.assertTrue(self.round([], last="e3", activity=self.now))  # something new happened: at once
+
+    def test_one_unreadable_item_does_not_stop_the_others(self):
+        for answer in ([{"kind": "made"}], [None], TypeError("a new format")):
+            with self.subTest(answer=answer):
+                self.round(answer)
+                data = self.data()
+                self.assertEqual((len(data["events"].get(2, [])), len(data["messages"])), (1, 1))
+                self.assertEqual(self.item()["events_complete"], 0)
+                self.assertFalse(self.result[0])
+
+    def test_an_event_that_arrives_while_reading_is_no_reason_to_try_again(self):
+        # Orca named e1 as the last one, then e2 was added before the events were read.
+        self.round([self.made, self.moved], last="e1")
+        self.assertEqual(self.item()["events_complete"], 1)
+        self.round([self.made, self.moved], last="e2")
+        self.assertEqual(self.item()["events_complete"], 1)
+        self.assertEqual(self.round([self.made, self.moved], last="e2"), [])
+
+    def test_a_known_part_of_the_history_stays_known_in_the_charts(self):
+        self.round([self.made], last="e1")
+        self.round(OrcaError("x"))
+        items = [i for i in self.data()["items"] if i["number"] == 1]
+        self.assertEqual(metrics.missing_history(items, self.data()["events"]), [(self.t, math.inf)])
+        self.round([self.made, self.moved])
+        self.now += 9 * 3600000
+        self.round(OrcaError("x"), last="e3")
+        items = [i for i in self.data()["items"] if i["number"] == 1]
+        self.assertEqual(metrics.missing_history(items, self.data()["events"]), [(self.t + 10, math.inf)])
+
+    def test_an_empty_link_list_keeps_the_pull_requests(self):
+        pr, page = {"kind": "pr", "ref": "acme/app#5"}, {"kind": "url", "ref": "https://example.com/x"}
+        self.round([self.made, self.moved], links=[pr])
+        self.round([self.made, self.moved], links=[])
+        self.assertEqual(self.item()["pr_refs"], ["acme/app#5"])
+        conn = store.connect(self.db)
+        self.assertEqual(len(store.load_item_content(conn, 1)["links"]), 1)
+        conn.close()
+        self.round([self.made, self.moved], links=[page])  # taken off in Orca: other links are still there
+        self.assertEqual(self.item()["pr_refs"], [])
 
 
 if __name__ == "__main__":

@@ -1,0 +1,77 @@
+/* Every colour, size and time the pages use. docs/DESIGN.md says what they are for.
+   light-dark() holds both themes in one place: the system decides, unless
+   theme.js puts data-theme on <html> for the other one. */
+:root{
+  color-scheme:light dark;
+
+  /* surfaces */
+  --bg:light-dark(#faf6ec,#191d1e);
+  --sheet:light-dark(#fffefa,#252c2c);
+  --subtle:light-dark(#efeada,#333b39);
+  --decide:color-mix(in srgb,#ff9267 29%,var(--sheet));
+  --line:light-dark(#e0dcd0,#414b49);
+  --backdrop:#091727a8;
+
+  /* text */
+  --ink:light-dark(#2c302f,#fff7e8);
+  --dim:light-dark(#555952,#d6cfc1);
+  --accent:light-dark(#21594c,#9ee3c5);
+  --blue:light-dark(#165885,#9ed9ff);
+  --red:light-dark(#a22a20,#ffafa2);
+  --gold:light-dark(#815000,#ffd383);
+  --green:light-dark(#05674c,#95eac5);
+  --warning:var(--red);
+  --focus:light-dark(#1263c6,#a1d2ff);
+  --badge:#c12c21;
+  --on-badge:#fff;
+
+  /* chart marks only, never text */
+  --bright-red:#fa775d;
+  --bright-blue:#539eff;
+  --bright-gold:#ffbb43;
+  --bright-gray:#93a0b5;
+  --bright-green:#27c89b;
+  --heat:#6ad4af;
+
+  /* faces: one colour per bot, the same in both themes */
+  --face-0:#f17b60; --face-1:#68bcff; --face-2:#ffcc45; --face-3:#51d2bc; --face-4:#bb99fa; --face-5:#fa8ec3;
+  --face-6:#9bd353; --face-7:#db985e; --face-8:#a0adc9; --face-9:#64ddea; --face-10:#eeab98; --face-11:#d6dc5c;
+  --face-ink:#20293a;
+  --face-screen:#fff9e5;
+
+  /* type */
+  --font:system-ui,"PingFang TC",sans-serif;
+  --display:ui-rounded,"Arial Rounded MT Bold","PingFang TC",system-ui,sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,monospace;
+  --tiny:12px;
+  --small:13px;
+  --control:14px;
+  --base:15px;
+  --heading:18px;
+  --title:30px;
+
+  /* space and shape */
+  --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s6:24px;
+  --radius:12px;
+  --r:17px;
+  --pill:999px;
+  --border:1px solid var(--line);
+  --lift:0 2px 0 light-dark(#3d35252b,#0a1114),0 4px 10px light-dark(#332a1208,transparent);
+  --hover:0 7px 15px #1b304629;
+  --pressed:inset 0 2px 5px #15283f44;
+  --shadow:0 18px 64px #0004;
+
+  /* motion */
+  --quick:150ms;
+  --turn:180ms;
+  --enter:200ms;
+}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+
+/* A status is always shown with its label and icon; the colour only helps. */
+.st-needs_you{--tone:var(--red);--bright:var(--bright-red)}
+.st-waiting{--tone:var(--gold);--bright:var(--bright-gold)}
+.st-in_progress{--tone:var(--blue);--bright:var(--bright-blue)}
+.st-planned,.st-canceled,.st-unknown{--tone:var(--dim);--bright:var(--bright-gray)}
+.st-done,.st-closed{--tone:var(--green);--bright:var(--bright-green)}
