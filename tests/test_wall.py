@@ -214,7 +214,9 @@ class WallApiTest(unittest.TestCase):
         row = json.loads(raw)["lanes"][0]["cells"]["waiting"]["items"][0]
         self.assertEqual(row["note"], "等 ~/x 的結果 <b>")  # data; the page escapes it
         self.assertNotIn("PRIVATE-COMMENT", raw)
-        self.assertNotIn("的結果", self.get("/api/view").decode())  # the overview has no notes
+        view = self.get("/api/view").decode()  # shows the same reason under 等待最久
+        self.assertEqual(json.loads(view)["priority"]["waiting"][0]["note"], row["note"])
+        self.assertNotIn("PRIVATE-COMMENT", view)
 
     def test_wall_url_serves_the_page(self):
         self.assertEqual(self.get("/wall"), self.get("/"))

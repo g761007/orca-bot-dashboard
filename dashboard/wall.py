@@ -1,6 +1,7 @@
 """Project wall: one lane per project, open items by status plus closed ones."""
-from .metrics import CLOSED_STATUSES, DAY_MS, OPEN_STATUSES, closed_at, days_before_ms, status_since
-from .privacy import mask_text
+from .metrics import (CLOSED_STATUSES, DAY_MS, OPEN_STATUSES, closed_at, days_before_ms, status_since,
+                      week_charts)
+from .privacy import mask_text, pr_url
 from .projects import UNCATEGORIZED
 
 COLUMNS = ("needs_you", "in_progress", "waiting", "planned", "closed")
@@ -26,6 +27,10 @@ def waiting_note(item, events):
     return None
 
 
+def is_overdue(since, now_ms):
+    return since is not None and now_ms - since > WAIT_ALERT_MS
+
+
 def in_closed_range(closed_ms, now_ms, closed):
     """closed: a CLOSED_RANGES key. The boundary (N days ago at this time) is included."""
     days = CLOSED_RANGES[closed]
@@ -41,7 +46,7 @@ def _cell(items, limit):
 def _lane_cells(cols):
     cells = {c: _cell(cols[c], CELL_LIMIT[c]) for c in OPEN_STATUSES}
     # Closed items must not make a lane taller than its open ones, so a lane with
-    # a single row of open cards (waiting has two cards per row) shows fewer.
+    # hardly any open cards shows fewer.
     one_row = all(v["count"] <= (2 if c == "waiting" else 1) for c, v in cells.items())
     cells["closed"] = _cell(cols["closed"], CLOSED_LIMIT_SHORT if one_row else CLOSED_LIMIT)
     return cells
@@ -74,10 +79,11 @@ def build_wall(data, now_ms, project_map, closed="7", bot=None):
                 continue
             row = {"number": it["number"], "title": project_map.short_title(title, name), "full_title": title,
                    "bot": item_bot, "status": status, "since": since,
-                   "also": [n for n in names if n != name]}
+                   "also": [n for n in names if n != name],
+                   "prs": [{"ref": r, "url": pr_url(r)} for r in it.get("pr_refs") or [] if pr_url(r)]}
             if status == "waiting":
                 row["note"] = waiting_note(it, evs)
-                row["overdue"] = since is not None and now_ms - since > WAIT_ALERT_MS
+                row["overdue"] = is_overdue(since, now_ms)
             p["columns"][column].append(row)
 
     lanes, idle = [], []
@@ -99,4 +105,5 @@ def build_wall(data, now_ms, project_map, closed="7", bot=None):
                               -l["overdue"], -l["open"], l["name"]))
     idle.sort(key=lambda p: (p["name"] == UNCATEGORIZED, -(p["last_closed_at"] or 0), p["name"]))
     return {"now": now_ms, "closed": closed, "bot": bot or "", "totals": totals,
-            "unknown_open": unknown_open, "lanes": lanes, "idle": idle}
+            "unknown_open": unknown_open, "lanes": lanes, "idle": idle,
+            "week": week_charts(data, now_ms, bot)}

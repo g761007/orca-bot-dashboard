@@ -217,13 +217,16 @@ def load_all(conn):
     events = {}
     for r in conn.execute(
         # The only event text loaded here: why an item was set to waiting (project wall).
-        "SELECT item_number, event_id, kind, actor_kind, at, from_status, to_status, "
+        "SELECT item_number, event_id, kind, actor_kind, at, from_status, to_status, author, "
         "CASE WHEN kind='status' AND to_status='waiting' THEN text END AS note "
         "FROM events ORDER BY item_number, at, event_id"
     ):
         events.setdefault(r["item_number"], []).append(dict(r))
     messages = [dict(r) for r in conn.execute("SELECT * FROM messages")]
-    syncs = [dict(r) for r in conn.execute("SELECT * FROM syncs ORDER BY id DESC LIMIT 50")]
+    # The last good sync can be older than the last 50 when Orca was closed for a while.
+    syncs = [dict(r) for r in conn.execute(
+        "SELECT * FROM syncs WHERE id > (SELECT MAX(id) FROM syncs) - 50 "
+        "OR id = (SELECT MAX(id) FROM syncs WHERE ok=1) ORDER BY id DESC")]
     return {"bots": bots, "items": items, "events": events, "messages": messages, "syncs": syncs}
 
 

@@ -8,7 +8,7 @@ from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from . import board, metrics, projects, store, sync, wall
+from . import board, metrics, priority, projects, store, sync, wall
 
 HOST = "127.0.0.1"
 STATIC_DIR = os.path.realpath(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static"))
@@ -83,8 +83,10 @@ def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH):
                 project_map, project_error = _load_project_map(projects_path)
                 conn = store.connect(db_path)
                 try:
-                    view = metrics.build_view(store.load_all(conn), sync.now_ms(), kind, anchor, trend,
-                                              project_map)
+                    data = store.load_all(conn)
+                    view = metrics.build_view(data, sync.now_ms(), kind, anchor, trend, project_map)
+                    view["priority"] = priority.build_priority(
+                        view, data, project_map, lambda n: store.load_item_content(conn, n))
                 finally:
                     conn.close()
                 view["sync"]["syncing"] = sync.is_syncing()

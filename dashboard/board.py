@@ -4,7 +4,6 @@ Which items are shown, their order and the filters come from the wall, so the
 two pages cannot disagree. This adds what a card has room for and a lane has not.
 """
 from .metrics import ALL_STATUSES, OPEN_STATUSES, last_activity
-from .privacy import pr_url
 from .projects import UNCATEGORIZED
 from .text import first_sentence, owner_question
 from .wall import _cell, build_wall
@@ -33,11 +32,10 @@ def question_to_owner(content):
 
 
 def _card(row, item, events, load_content):
-    card = {k: row[k] for k in ("number", "title", "full_title", "bot", "status", "since")}
+    card = {k: row[k] for k in ("number", "title", "full_title", "bot", "status", "since", "also", "prs")}
     card["updated_at"] = last_activity(item, events)
-    card["prs"] = [{"ref": r, "url": pr_url(r)} for r in item.get("pr_refs") or [] if pr_url(r)]
     if row["status"] == "waiting":
-        card["note"] = row["note"]
+        card["note"], card["overdue"] = row["note"], row["overdue"]
     elif row["status"] == "needs_you":
         card["note"], card["questions"] = question_to_owner(load_content(row["number"]))
     elif row["status"] in OPEN_STATUSES:
