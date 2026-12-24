@@ -17,6 +17,8 @@
     "week_to": {"month": "numeric", "day": "numeric"}
   },
   "words": {
+    "language.button": "語言：{name}",
+    "language.menu": "語言",
     "theme.dark": "切換到深色",
     "theme.light": "切換到淺色",
 

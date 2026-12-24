@@ -16,6 +16,8 @@
     "week": {"year": "numeric", "month": "short", "day": "numeric"}
   },
   "words": {
+    "language.button": "Language: {name}",
+    "language.menu": "Language",
     "theme.dark": "Switch to dark",
     "theme.light": "Switch to light",
 

@@ -29,8 +29,13 @@ header nav a[aria-current]{background:var(--accent);color:var(--bg)}
 .switches{position:relative;display:flex;gap:var(--s2)}
 .round{display:grid;place-items:center;flex:none;width:40px;height:40px;padding:0;border:var(--border);border-radius:50%;background:var(--subtle);color:var(--accent);cursor:pointer}
 .round svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linejoin:round;stroke-linecap:round}
-.round:hover{background:var(--accent);color:var(--bg)}
+.round:hover,.round[aria-expanded=true]{background:var(--accent);color:var(--bg)}
 .round:active{scale:.94}
+#languages{position:absolute;right:0;top:calc(100% + var(--s2));z-index:3;display:grid;min-width:160px;padding:var(--s1);border:var(--border);border-radius:var(--radius);background:var(--sheet);box-shadow:var(--shadow)}
+#languages button{padding:var(--s2) var(--s4) var(--s2) 34px;border:0;border-radius:var(--s2);background:none;color:var(--ink);font:var(--base)/1.55 var(--font);text-align:left;white-space:nowrap;cursor:pointer}
+#languages button:hover{background:var(--subtle)}
+#languages [aria-checked=true]{font-weight:700}
+#languages [aria-checked=true]::before{content:"✓";content:"✓" / "";position:absolute;left:var(--s4);color:var(--accent)}
 .turn{animation:turn var(--turn) ease-out}
 @keyframes turn{from{transform:rotate(-55deg) scale(.75)}}
 

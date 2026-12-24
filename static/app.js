@@ -175,6 +175,38 @@ function renderFailure() {
   if (state.view && state.tab === "overview") keepFocus(renderPriority);
 }
 
+// The same page with other words, from what is already here.
+function switchLanguage(tag) {
+  const move = keepPlaceAnywhere(); // before anything changes: the fonts belong to the language, too
+  useLanguage(tag);
+  applyWords();
+  applyTheme();
+  drawLanguageMenu();
+  showPane();
+  renderSyncLine();
+  if (state.view) { renderMessages(); renderOverview(); } // the hidden tabs, too: they are seen before their new data is here
+  renderWallFilters();
+  if (state.wall || state.tab === "wall") renderWall();
+  renderBoard(); // only when it is shown; it is drawn anew each time it is opened
+  if (state.unread) renderFailure();
+  if (dialog.open) renderItem();
+  move();
+}
+
+// The words above can take more or less room now, so what has a data-fk and stands first on the
+// screen goes back to its height.
+function keepPlaceAnywhere() {
+  const all = () => [...$(state.tab).querySelectorAll("[data-fk], [id]")].filter((el) => el.checkVisibility());
+  const name = (el) => el.dataset.fk ?? el.id, top = (el) => el.getBoundingClientRect().top;
+  const mark = scrollY > 0 && all().find((el) => top(el) >= 0);
+  if (!mark) return () => {};
+  const fk = name(mark), before = top(mark);
+  return () => {
+    const now = all().find((el) => name(el) === fk);
+    if (now) scrollBy(0, top(now) - before);
+  };
+}
+
 async function syncNow() {
   try { await fetch("/api/sync", { method: "POST" }); } catch (e) { return; }
   state.syncing = true;
@@ -189,12 +221,21 @@ async function syncNow() {
 
 // ---------------------------------------------------------------- render
 function render() {
+  renderMessages();
+  if (state.tab === "wall") return renderWall();
+  if (state.tab === "board") return renderBoard();
+  renderOverview();
+}
+
+function renderMessages() {
   const v = state.view;
   renderSyncLine();
   if (v.project_error) setBanner("projectbanner", tHtml("projects.problem", { reason: problemText(v.project_error) }), "error");
   else setBanner("projectbanner", v.project_file_missing ? tHtml("projects.missing") : "", "quiet");
-  if (state.tab === "wall") return renderWall();
-  if (state.tab === "board") return renderBoard();
+}
+
+function renderOverview() {
+  const v = state.view;
   $("overview").hidden = firstSync();
   $("periodkind").value = state.kind;
   $("trendmode").value = state.trend;
@@ -618,6 +659,7 @@ window.addEventListener("hashchange", openFromHash);
 
 applyWords();
 applyTheme();
+setUpLanguageMenu(switchLanguage);
 $("theme").onclick = switchTheme;
 renderSyncLine();
 showPane();

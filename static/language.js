@@ -1,7 +1,7 @@
 "use strict";
-// The language of the pages: their words, dates and numbers.
+// The language of the pages: their words, dates and numbers, and the button that changes it.
 // Loaded in <head> after words/*.js, so nothing is ever drawn in another language first.
-// LANGUAGES has one entry per file in words/.
+// LANGUAGES has one entry per file in words/, in the order of the menu.
 
 const LANGUAGE_KEY = "dashboard.language";
 const knownLanguage = (tag) => (Object.hasOwn(LANGUAGES, tag ?? "") ? tag : null);
@@ -107,3 +107,53 @@ const own = (text) => `<span lang="${textLanguage(text)}">${esc(ownText(text))}<
 const NO_PROJECT = "未分類"; // what the server calls the group of items without a project, in every language
 const projectName = (name) => (name === NO_PROJECT ? t("projects.none") : name);
 const projectHtml = (name) => (name === NO_PROJECT ? esc(t("projects.none")) : own(name));
+
+// ---------------------------------------------------------------- the button and its menu
+const GLOBE = '<svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3q-8 9 0 18M12 3q8 9 0 18"/></svg>';
+
+function drawLanguageMenu() {
+  const button = document.getElementById("language"), menu = document.getElementById("languages");
+  button.title = t("language.button", { name: LANGUAGES[language].name });
+  button.setAttribute("aria-label", button.title); // with the current choice, so a screen reader says it
+  button.innerHTML = GLOBE;
+  menu.setAttribute("aria-label", t("language.menu"));
+  menu.innerHTML = Object.entries(LANGUAGES).map(([tag, { name }]) =>
+    `<button role="menuitemradio" tabindex="-1" lang="${tag}" data-language="${tag}" aria-checked="${tag === language}">${name}</button>`).join("");
+}
+
+function setUpLanguageMenu(change) { // change(tag) calls useLanguage() and draws the page again
+  const button = document.getElementById("language"), menu = document.getElementById("languages");
+  const close = (focus) => {
+    menu.hidden = true;
+    button.setAttribute("aria-expanded", "false");
+    if (focus) button.focus({ preventScroll: true });
+  };
+  const open = () => {
+    menu.hidden = false;
+    button.setAttribute("aria-expanded", "true");
+    menu.querySelector("[aria-checked=true]").focus({ preventScroll: true });
+  };
+  button.onclick = () => (menu.hidden ? open() : close(true));
+  button.onkeydown = (e) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    open();
+  };
+  menu.onkeydown = (e) => {
+    const items = [...menu.children], at = items.indexOf(document.activeElement);
+    const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: -1 }[e.key];
+    if (e.key === "Escape" || e.key === "Tab") close(true); // Tab goes on from the button
+    if (e.key !== "Tab" && (to !== undefined || e.key === "Escape")) e.preventDefault();
+    if (to !== undefined) items.at(to % items.length).focus();
+  };
+  menu.onclick = (e) => {
+    const tag = e.target.closest("[data-language]")?.dataset.language;
+    if (!tag) return;
+    try { localStorage.setItem(LANGUAGE_KEY, tag); } catch (err) { /* it holds until the page is left */ }
+    close(false);
+    change(tag);
+    button.focus({ preventScroll: true });
+  };
+  document.addEventListener("pointerdown", (e) => { if (!menu.hidden && !menu.contains(e.target) && !button.contains(e.target)) close(false); });
+  drawLanguageMenu();
+}

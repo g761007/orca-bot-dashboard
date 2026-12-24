@@ -9,6 +9,8 @@
 <!-- Dependency-free tests for static/language.js and static/words/ with an invented browser and storage.
      Open this file in a browser (file:// is fine); the result is shown on the page and in document.title.
      That the keys fit together is checked in tests/test_language.py. -->
+<button id="language" aria-expanded="false"></button>
+<div id="languages" role="menu" hidden></div>
 <p><b id="text" data-t="page.overview"></b><i id="label" data-t-label="page.tabs"></i></p>
 <pre id="out"></pre>
 <script>
@@ -123,6 +125,39 @@ check("what the program put into a text is translated, the rest is not", () =>
 check("the group without a project has a name in every language; a real project keeps its own", () =>
   same(inAll(() => ["未分類", "No project", "プロジェクトなし", "Acorn"].map(projectName)), {
     "zh-Hant-TW": ["未分類", "No project", "プロジェクトなし", "Acorn"], en: ["No project", "No project", "プロジェクトなし", "Acorn"], ja: ["未分類", "No project", "プロジェクトなし", "Acorn"] }));
+
+// ---- the page and the button
+let drawn = 0;
+useLanguage("en"); storage.data = {};
+setUpLanguageMenu((tag) => { useLanguage(tag); drawn += 1; applyWords(); drawLanguageMenu(); });
+const press = (key) => { const e = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }); document.activeElement.dispatchEvent(e); return e.defaultPrevented; };
+const at = () => document.activeElement.dataset.language ?? document.activeElement.id;
+const now = () => [menu.hidden, button.getAttribute("aria-expanded"), at()];
+check("the button says the language, and the menu has each name in its own", () =>
+  same([button.getAttribute("aria-label"), button.title, menu.getAttribute("aria-label"), [...menu.children].map((b) => [b.textContent, b.lang, b.getAttribute("role"), b.getAttribute("aria-checked")])],
+    ["Language: English", "Language: English", "Language", [["繁體中文", "zh-Hant-TW", "menuitemradio", "false"], ["English", "en", "menuitemradio", "true"], ["日本語", "ja", "menuitemradio", "false"]]]));
+check("it opens at the current language; arrows, Home and End go round", () => {
+  button.focus(); button.click();
+  const got = [now()], keys = ["ArrowDown", "ArrowDown", "ArrowUp", "Home", "ArrowUp", "End"];
+  for (const key of keys) got.push([press(key), at()]);
+  return same(got, [[false, "true", "en"], [true, "ja"], [true, "zh-Hant-TW"], [true, "ja"], [true, "zh-Hant-TW"], [true, "ja"], [true, "ja"]]);
+});
+check("Escape closes it without a choice and the focus is back", () => { press("Escape"); return same([...now(), language, drawn], [true, "false", "language", "en", 0]); });
+check("an arrow key on the button opens it, too, and Tab leaves it", () => {
+  const open = press("ArrowDown"), before = now(), tab = press("Tab");
+  return same([open, before, tab, now()], [true, [false, "true", "en"], false, [true, "false", "language"]]);
+});
+check("a click beside it closes it", () => { button.click(); document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); return same(menu.hidden, true); });
+check("a choice changes the page at once, is remembered, and is said by the button", () => {
+  button.click(); menu.querySelector("[data-language=ja]").click();
+  return same([...now(), button.getAttribute("aria-label"), storage.data, drawn, document.documentElement.lang, document.getElementById("text").textContent, document.getElementById("label").getAttribute("aria-label"), menu.querySelector("[aria-checked=true]").textContent],
+    [true, "false", "language", "言語：日本語", { "dashboard.language": "ja" }, 1, "ja", "チームの作業状況", "ページ", "日本語"]);
+});
+check("without storage the choice still works on this page", () => {
+  storage.refuse = true; storage.data = {};
+  button.click(); menu.querySelector("[data-language='zh-Hant-TW']").click();
+  return same([language, button.title, storage.data, document.getElementById("text").textContent], ["zh-Hant-TW", "語言：繁體中文", {}, "團隊工作總覽"]);
+});
 
 useLanguage("en");
 const fails = results.filter((r) => r.bad);
