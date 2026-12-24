@@ -100,7 +100,7 @@ function wallTile(p, range, now) {
     body = p.closed.count ? `<div class="tilecards">${wallItems(p.closed, p.name, `idle|${p.name}`, now)}</div>`
       : `<small>${range}沒有結案的項目。${allClosedButton(`all|${p.name}`)}</small>`;
   }
-  return `<div class="tile${open ? " open" : ""}"><div class="wname">${foldButton("idle", p.name, open)}<h2>${projectLink(p.name, `project|${p.name}`)}</h2>` +
+  return `<div class="tile${open ? " unfolded" : ""}"><div class="wname">${foldButton("idle", p.name, open)}<h2>${projectLink(p.name, `project|${p.name}`)}</h2>` +
     `<small>${range}結案 ${p.closed.count} · ${last}</small></div>${body}</div>`;
 }
 
