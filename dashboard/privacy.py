@@ -57,7 +57,7 @@ _VALUE = (
     r"(?![A-Za-z_][\w\-]*(?:\.[A-Za-z_][\w\-]*)+(?![\w.\-]))"   # config.db1.key, secrets1.yaml
     r"(?![a-z]+(?:[_\-](?:[a-z]+|[0-9]{1,3}))+(?![\w\-]))"      # my_secret_2
     r"(?!v?[0-9]+(?:[.\-][0-9]+)+(?![\w.\-]))"                  # 1.2.3, 2026-12-24
-    r"(?!" + _CHAR + r"*[(\[{])(?=" + _CHAR + r"*[0-9])"        # sha256(value)
+    r"(?!" + _CHAR + r"{0,200}[(\[{])(?=" + _CHAR + r"{0,200}[0-9])"  # sha256(value); not to the end of a long text
 )
 _REST = r"(?:" + _CHAR + r"|&(?!\w+=))"  # "&next=" begins another value
 _NAMED_RE = re.compile(
@@ -68,6 +68,16 @@ _NAMED_RE = re.compile(
 _TOKEN_VALUE_RE = re.compile(
     r"((?<![A-Za-z])(?i:token)" + _SEPARATOR + r"|--(?i:token)[ \t]+[\"']?)"
     r"(?=[^\s]{0,200}[A-Za-z])" + _VALUE + _REST + r"{20,}(?<![.:!?])")
+
+# "password is ...", 密碼是..., 密碼為... is how sentences go on that hold no password. So there is more
+# that it must not be: 8 characters, 12-digit, 16chars; base64-encoded, PBKDF2-SHA256; 100000 times.
+_SENTENCE_RE = re.compile(
+    r"(" + _START + r"(?i:password|passwd|passphrase|pwd)[ \t]+is|(?:密碼|密码|口令)[ \t]*[是為为])"
+    r"([ \t]*[:：]?[ \t]*[\"'`「『“]?)"
+    r"(?![0-9]{1,3}[\-_]?[a-z]+(?:[\-_][a-z]+)*(?![\w\-]))"
+    r"(?![A-Za-z]+[0-9]{0,3}(?:[\-_/][A-Za-z]+[0-9]{0,3})+(?![\w\-]))"
+    r"(?!(?i:1password|argon2\w*))"
+    r"(?=" + _CHAR + r"{0,200}[A-Za-z]|[0-9]+(?![\w \t]))" + _VALUE + _REST + r"{8,}(?<![.:!?])")
 
 _HOME_RE = re.compile(r"/(?:Users|home)/[^/\s]+")
 # The same folder in an address, on Windows, and as Claude names its project folders.
@@ -103,6 +113,7 @@ RULES = (
     ("password in an address", _URL_PASSWORD_RE, r"\1" + MASKED),
     ("named secret", _NAMED_RE, r"\1" + MASKED),
     ("named token", _TOKEN_VALUE_RE, r"\1" + MASKED),
+    ("password in a sentence", _SENTENCE_RE, r"\1\2" + MASKED),
     ("mail address", _EMAIL_RE, "[email]"),
     ("home folder", _HOME_RE, "~"),
     ("home folder, other forms", _OTHER_HOME_RE, "~"),

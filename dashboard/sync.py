@@ -201,7 +201,7 @@ def run_sync(db_path, cli=None, log=print, workers=4):
         return False, "已有同步在進行"
     conn = None
     try:
-        conn = store.connect(db_path)
+        conn = store.connect(db_path, log=log)
         return _run(conn, cli, log, workers)
     except sqlite3.Error as e:  # so this round could not be recorded either
         return False, "資料庫寫不進去，可能正被別的程式使用（%s）" % e

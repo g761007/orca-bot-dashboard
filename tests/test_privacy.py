@@ -50,6 +50,12 @@ SECRETS = [
     ("password in JSON", '{"password": "%s", "user": "x"}', "dummyPass0"),
     ("password in bold", "**密碼：** `%s`", "dummyPass0"),
     ("password in a query", "https://example.com/login?pwd=%s&next=/home", "dummyPass0"),
+    ("password is", "The password is %s", "dummyPass01"),
+    ("password is:", "Password is: %s", "dummy!Pass01"),
+    ("密碼是", "新的密碼是 %s", "dummyPass01"),
+    ("密碼是, nothing between", "密碼是%s", "dummyPass01"),
+    ("密碼為", "登入密碼為：「%s」", "dummy-Pass0-Dummy9X"),
+    ("密碼是, digits only", "密碼是%s", "00012345"),
     ("command line", "tool --password %s --verbose", "dummyPass0"),
     ("client secret", "client_secret: %s", BODY[:24]),
     ("api key", "apiKey = \"%s\"", BODY[:24]),
@@ -70,6 +76,22 @@ Bearer token 要放在 Authorization header 裡
 用 JWT 還是 session？eyJ 開頭的就是 JWT
 私鑰的檔案開頭是 -----BEGIN PRIVATE KEY-----，結尾是 -----END PRIVATE KEY-----，中間是 base64
 The password must have at least 12 characters and one digit.
+password is required, the password is optional, passwords are case-sensitive
+password is 8 characters or more, and 1 of them is a digit
+The password is at least 12 characters, not 8, since v2.10.3
+password is 12-digit numeric, password is 16characters long, passphrase is 20words-or-more
+password is sha256 hashed, base64-encoded, then stored; the old password is md5-hashed-twice
+The password is PBKDF2-SHA256 or Argon2id, never plain text; pwd is utf-8 text
+The password is stored in config.db1.password by reset_password_v2.py, line 12345678
+password is my_secret_2 in the example, the password is <PASSWORD_1> or $DB_PASS1 in others
+The password is changed on 2026-12-24, and the password is 2026-12-24 in no case
+密碼是必填欄位，密碼為空時顯示紅字，密碼是空的就不能送出
+密碼是 8 到 16 個字，密碼為 12 位以上的英文和數字，密碼是8個字以上
+密碼是 SHA256 雜湊後才存的，密碼為 PBKDF2-SHA256 的結果，密碼是 Argon2id 算的
+密碼是 1Password 產生的，密碼是 OAuth2-only 的帳號沒有的
+密碼是 2026-12-24 改的，密碼為 20261224 以後才需要，密碼是 100000 次迭代
+密碼是什麼、密碼是誰設的、密碼為何要改，都記在 docs/password-rules-2026.md
+密碼是用 bcrypt 存的，不是明碼；登入 3 次失敗就鎖 15 分鐘
 password: required, token: optional, secret: string
 password = None, secret = True, api_key: str
 password=password, pwd=pwd, secret=secret
@@ -139,7 +161,8 @@ class SecretTest(unittest.TestCase):
 
     def test_long_texts_are_quick(self):
         for name, text in (("letters", "a" * 100000), ("words", "password " * 12000), ("dots", "a.b-" * 25000),
-                           ("begin", (PEM + "\n") * 2000 + "x" * 60000), ("colons", "https://a:" * 10000)):
+                           ("begin", (PEM + "\n") * 2000 + "x" * 60000),
+                           ("names", "token=" * 16000), ("sentences", "password is " * 8000), ("one value", "password=" + "x" * 99000), ("colons", "https://a:" * 10000)):
             with self.subTest(name):
                 start = time.perf_counter()
                 mask_text(text)

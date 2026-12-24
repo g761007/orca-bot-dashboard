@@ -7,6 +7,7 @@ internal ids (message ids are kept as a one-way hash for upserts).
 """
 import json
 import os
+import shlex
 import sqlite3
 from urllib.parse import quote
 
@@ -95,19 +96,25 @@ _MASKED_COLUMNS = {
 }
 
 
-def connect(path):
+def connect(path, log=print):
     """For the sync and the start. Creates the tables, or brings an older database up to date."""
     conn = sqlite3.connect(path, timeout=WRITE_WAIT_S)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.executescript(SCHEMA)
-    for table, cols in _ADDED_COLUMNS.items():
-        have = {r["name"] for r in conn.execute("PRAGMA table_info(%s)" % table)}
-        for name, decl in cols:
-            if name not in have:
-                conn.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, name, decl))
-    conn.commit()
-    mask_stored_texts(conn)
+    try:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.executescript(SCHEMA)
+        for table, cols in _ADDED_COLUMNS.items():
+            have = {r["name"] for r in conn.execute("PRAGMA table_info(%s)" % table)}
+            for name, decl in cols:
+                if name not in have:
+                    conn.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, name, decl))
+        conn.commit()
+        changed = mask_stored_texts(conn)
+        if changed is not None:
+            _drop_old_bytes(conn, path, changed, log)
+    except BaseException:
+        conn.close()
+        raise
     return conn
 
 
@@ -169,19 +176,21 @@ def mask_stored_texts(conn):
 
     Done once per MASK_VERSION, which is kept in the file. All in one
     transaction together with that number: an interrupted run leaves everything
-    as it was, and the next start begins again. Returns how many texts changed.
+    as it was, and the next start begins again. Returns how many texts changed,
+    or None when there was nothing to look at: done before, or a new database.
     """
     def done():
         return conn.execute("PRAGMA user_version").fetchone()[0] >= MASK_VERSION
 
     if done():
-        return 0
-    changed = 0
+        return None
+    seen = changed = 0
     conn.execute("BEGIN IMMEDIATE")
     try:
         if not done():  # another process may have been faster
             for table, columns in _MASKED_COLUMNS.items():
                 for row in conn.execute("SELECT rowid AS id, %s FROM %s" % (", ".join(columns), table)).fetchall():
+                    seen += 1
                     for column in columns:
                         old = row[column]
                         new = old and (_mask_links(old) if column == "links" else mask_text(old))
@@ -193,7 +202,23 @@ def mask_stored_texts(conn):
     except BaseException:
         conn.rollback()
         raise
-    return changed
+    return changed if seen else None
+
+
+def _drop_old_bytes(conn, path, changed, log):
+    """SQLite leaves replaced text in unused parts of its file and in -wal. This writes the file anew.
+
+    The masking is valid without it, so a failure is no reason to stop, only to say what is left to do.
+    """
+    done = "已依新規則重新遮蔽以前存的內容（改了 %d 段）" % changed
+    try:
+        conn.execute("VACUUM")
+        if conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
+            raise sqlite3.OperationalError("另一個程式正開著資料庫")
+        log(done)
+    except sqlite3.Error as e:
+        log("%s，但檔案裡還留有舊的文字（%s）。請停止服務，確認磁碟空間足夠後執行一次：sqlite3 %s %s" % (
+            done, e, shlex.quote(os.path.abspath(path)), shlex.quote("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")))
 
 
 def item_sync_state(conn, number):

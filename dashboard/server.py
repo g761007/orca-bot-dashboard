@@ -236,7 +236,7 @@ def serve(db_path, port=None, log=print):
     elif not project_map.names:
         log("沒有專案對照檔，專案先依 PR 的 repo 名稱判斷。要自訂名稱：cp projects.example.ini projects.ini 再修改")
     try:
-        store.connect(db_path).close()  # requests only read, so the tables have to be there
+        store.connect(db_path, log=log).close()  # requests only read, so the tables have to be there
     except sqlite3.Error as e:
         log("資料庫暫時打不開：%s。能用的時候會自動繼續" % e)
     port = pick_port(port)
