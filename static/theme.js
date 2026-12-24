@@ -26,7 +26,7 @@ function applyTheme() {
   const button = document.getElementById("theme");
   if (!button) return; // still in <head>
   const target = otherTheme(); // the button shows where a click leads
-  button.title = target === "dark" ? "切換到深色" : "切換到淺色";
+  button.title = t(target === "dark" ? "theme.dark" : "theme.light");
   button.setAttribute("aria-label", button.title);
   button.innerHTML = `<svg aria-hidden="true" viewBox="0 0 24 24">${THEME_ICON[target]}</svg>`;
 }

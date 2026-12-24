@@ -43,6 +43,15 @@ def numbers(cell):
     return [i["number"] for i in cell["items"]]
 
 
+class BotNameTest(unittest.TestCase):
+    def test_an_empty_bot_name_is_no_bot(self):
+        for nobody in (None, ""):
+            w = build([item(1, "waiting", bot=nobody), item(2, "waiting")])
+            self.assertEqual({i["number"]: i["bot"] for i in lane(w, "Alpha")["cells"]["waiting"]["items"]}, {1: None, 2: "Nova"})
+            w = build([item(1, "waiting", bot=nobody), item(2, "waiting")], bot="Nova")  # it belongs to no bot in the filter
+            self.assertEqual(numbers(lane(w, "Alpha")["cells"]["waiting"]), [2])
+
+
 class WaitingNoteTest(unittest.TestCase):
     def test_latest_change_to_waiting_wins(self):
         evs = [ev(1, "waiting", note="old"), ev(2, "in_progress", "waiting", "not a waiting note"),
@@ -239,7 +248,7 @@ class WallApiTest(unittest.TestCase):
     def test_broken_file_is_reported_and_shows_no_lanes(self):
         self.write("[專案]\nAlpha\n")
         w, v = json.loads(self.get("/api/wall")), json.loads(self.get("/api/view"))
-        self.assertIn("第 2 行", w["project_error"])
+        self.assertEqual(w["project_error"], {"code": "ini_syntax", "line": 2, "text": "Alpha"})
         self.assertNotIn("lanes", w)
         self.assertEqual(v["project_error"], w["project_error"])
         self.assertEqual(v["counts"]["waiting"], 1)  # the rest of the overview still works

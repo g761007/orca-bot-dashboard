@@ -39,7 +39,7 @@
   --face-ink:#20293a;
   --face-screen:#fff9e5;
 
-  /* type */
+  /* type; the fonts of the languages are below */
   --font:system-ui,"PingFang TC",sans-serif;
   --display:ui-rounded,"Arial Rounded MT Bold","PingFang TC",system-ui,sans-serif;
   --mono:ui-monospace,SFMono-Regular,Menlo,monospace;
@@ -66,6 +66,14 @@
   --turn:180ms;
   --enter:200ms;
 }
+/* System fonts by language, because the same character looks different in Chinese and Japanese.
+   Texts from outside have lang="ja" or lang="" (not known, see textLanguage() in language.js). On an
+   English or Japanese page no font is named for the unknown ones: the system picks, in the order of
+   the reader's own languages. */
+:lang(ja){--font:system-ui,"Hiragino Sans","Yu Gothic UI","Noto Sans CJK JP",sans-serif;--display:ui-rounded,"Arial Rounded MT Bold","Hiragino Sans","Yu Gothic UI",system-ui,sans-serif}
+:root:lang(en),:root:not(:lang(zh)) [lang=""]{--font:system-ui,sans-serif;--display:ui-rounded,"Arial Rounded MT Bold",system-ui,sans-serif}
+:where([lang]){font-family:var(--font)}
+
 :root[data-theme=light]{color-scheme:light}
 :root[data-theme=dark]{color-scheme:dark}
 

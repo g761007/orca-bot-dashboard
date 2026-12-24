@@ -4,7 +4,7 @@ from .privacy import mask_title, pr_url
 from .projects import UNCATEGORIZED
 
 COLUMNS = ("needs_you", "in_progress", "waiting", "planned", "closed")
-# Items shown per cell before "還有 N 件"; keeps three busy lanes on one screen.
+# Items shown per cell before "N more"; keeps three busy lanes on one screen.
 CELL_LIMIT = {"needs_you": 3, "in_progress": 3, "waiting": 4, "planned": 3}
 CLOSED_LIMIT, CLOSED_LIMIT_SHORT = 4, 2
 IDLE_LIMIT = 12
@@ -56,7 +56,7 @@ def build_wall(data, now_ms, project_map, closed="7", bot=None):
     unknown_open = 0
     by_project = {}
     for it in data["items"]:
-        item_bot = it.get("bot") or "未知"
+        item_bot = it.get("bot") or None  # None: not known
         if bot and item_bot != bot:
             continue
         evs = data["events"].get(it["number"], [])

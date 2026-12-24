@@ -58,8 +58,27 @@ _EMPHASIS_RES = [re.compile(p) for p in (
 _HALF_BOLD_RE = re.compile(r"^\*\*|\*\*$")  # its other half is on another line
 
 _OPENERS, _CLOSERS = "（(「『《〈【[“", "）)」』》〉】]”"
-# "1. " inside a line is a list number, and "e.g." is not the end of anything.
-_NOT_AN_END_RE = re.compile(r"(?:(?<![\w.#])\d{1,3}|\b(?:e\.g|i\.e|vs|cf|No))$")
+_QUOTED_RE = re.compile(r'"[^"]*"')
+_QUOTED_END_RE = re.compile(r"[.!?][\"”]\s+[A-Z]")  # He said "Stop." Then he left.
+# A full stop after these ends nothing: always, and in front of a number ("No. 5", "Dec. 24").
+_ABBREVIATION_RE = re.compile(r"(?<![A-Za-z])(?:e\.g|i\.e|vs|cf|Mr|Mrs|Ms|Dr)$", re.I)
+_NUMBERED_RE = re.compile(r"(?<![A-Za-z])(?:nos?|v|vers?|vol|fig|sec|ch|pp?|approx|ca|max|min|"
+                          r"jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)$", re.I)
+_LIST_NUMBER_RE = re.compile(r"(?<![\w.#])(\d{1,3})$")
+
+
+def _is_full_stop(before, after):
+    """Whether the "." between the two ends a sentence. In doubt it does not: too long beats cut off."""
+    if after and not after[0].isspace():  # 1.4.0, main.py, example.com
+        return False
+    after = after.lstrip()
+    if _ABBREVIATION_RE.search(before) or (after[:1].isdigit() and _NUMBERED_RE.search(before)):
+        return False
+    if re.match(r"[a-z](?![a-z]*[A-Z])", after):  # small letters go on; "iOS" and "macOS" can begin a sentence
+        return False
+    number = _LIST_NUMBER_RE.search(before)  # "1. merge 2. tag", but not "The answer is 42. Next"
+    return not (number and after and (number.group(1) == "1" or re.search(
+        r"(?<![\w.#])%d\.\s" % (int(number.group(1)) - 1), before)))
 
 
 def _is_end(s, i):
@@ -68,22 +87,20 @@ def _is_end(s, i):
         return rest not in tuple("。！？!?")
     if ch in "!?":
         return not re.match(r"[!-~！？]", rest)
-    if ch == ".":  # not in 0.7, v1.2, a.py or a.com
-        if rest and not rest.isspace():
-            return False
-        return not re.match(r"\s+[a-z0-9]", s[i + 1:]) and not _NOT_AN_END_RE.search(s[:i])
-    return False
+    return ch == "." and _is_full_stop(s[:i], s[i + 1:])
 
 
 def _cut(s):
     """Up to the first sentence end that is not inside quotes or parentheses."""
-    depth = 0
+    depth, quoted = 0, {i for m in _QUOTED_RE.finditer(s) for i in range(m.start(), m.end())}
     for i, ch in enumerate(s):
         if ch in _OPENERS:
             depth += 1
         elif ch in _CLOSERS:
             depth = max(0, depth - 1)
-        elif not depth and _is_end(s, i):
+        elif not depth and i not in quoted and _is_end(s, i):
+            return s[:i + 1]
+        if not depth and i and ch in "\"”" and _QUOTED_END_RE.match(s, i - 1):
             return s[:i + 1]
     return s
 
@@ -125,7 +142,9 @@ def first_sentence(markdown):
 # --- questions to the owner -------------------------------------------------
 _OPTION_RE = re.compile(r" {3}- ")
 _NUMBER_RE = re.compile(r"(\d{1,2})\. ")
-_ASKS_RE = re.compile(r"？|\?(?![\w=&%/])")  # not the "?" of a URL
+# Not the "?" of a URL. Japanese questions often end with か and a full stop.
+_ASKS_RE = re.compile(r"？|\?(?![A-Za-z0-9_=&%/])|"
+                      r"(?:です|ます|でした|ました|ません|でしょう|だろう|ない|いい|よい|する|の)か。?[\s*_」』）)]*$")
 
 
 def owner_question(comment):

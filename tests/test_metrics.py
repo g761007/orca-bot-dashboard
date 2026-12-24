@@ -105,6 +105,19 @@ class LocalZoneTest(unittest.TestCase):
             p = build_view(data, utc(2026, 12, 17), kind, day)["period"]
             self.assertEqual((p["start"], p["end"]), (start, end), (kind, day))
 
+    def test_the_dates_for_the_page_are_days_of_the_calendar(self):
+        use_zone(self, "America/New_York")
+        data = {"bots": [], "events": {}, "messages": [], "syncs": [], "items": []}
+        for kind, day, trend, first, last, buckets in (
+            ("day", date(2025, 11, 2), "period", "2025-11-02", "2025-11-02", ["2025-10-27", "2025-11-02"]),
+            ("week", date(2025, 12, 31), "weeks8", "2025-12-29", "2026-01-04", ["2025-11-10", "2025-12-29"]),
+            ("month", date(2024, 2, 9), "months6", "2024-02-01", "2024-02-29", ["2023-09-01", "2024-02-01"]),
+        ):
+            v = build_view(data, utc(2026, 12, 17), kind, day, trend)
+            self.assertEqual((v["period"]["first"], v["period"]["last"]), (first, last))
+            dates = [b["date"] for b in v["trend"]["buckets"]]
+            self.assertEqual([dates[0], dates[-1]], buckets)
+
     def test_days_before_keeps_the_time_on_the_clock(self):
         use_zone(self, "America/New_York")
         self.assertEqual(metrics.days_before_ms(utc(2025, 3, 11, 16) + 7, 7), utc(2025, 3, 4, 17) + 7)
@@ -238,6 +251,16 @@ class BuildViewTest(unittest.TestCase):
         self.assertEqual(a["stalled"]["max_age"], 4 * DAY_MS)
         self.assertEqual(a["undelivered"]["count"], 1)  # the pruned one is not current
         self.assertEqual(a["undelivered"]["rows"][0]["bot"], "Nexus")
+
+    def test_an_empty_bot_name_is_no_bot(self):
+        """The page has a word for a bot that is not known, and goes by None."""
+        for nobody in (None, ""):
+            data = dict(self.data, items=[dict(i, bot=nobody) for i in self.data["items"]],
+                        messages=[dict(m, from_bot=nobody) for m in self.data["messages"]])
+            v = build_view(data, self.now)
+            self.assertEqual({r["bot"] for r in v["items"]}, {None}, repr(nobody))
+            self.assertEqual([r["bot"] for r in v["attention"]["undelivered"]["rows"]], [None], repr(nobody))
+            self.assertEqual(v["bots"], list(metrics.DESIGN_BOT_ORDER))  # no bot without a name joins the team
 
     def test_future_anchor_clamped_and_trend_shapes(self):
         v = build_view(self.data, self.now, "month", date(2027, 3, 1))

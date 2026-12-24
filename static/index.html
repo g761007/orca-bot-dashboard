@@ -1,12 +1,17 @@
 <!doctype html>
-<html lang="zh-Hant">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>orca-bot-dashboard · 團隊工作總覽</title>
+<title>orca-bot-dashboard</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/static/tokens.css">
 <link rel="stylesheet" href="/static/style.css">
+<!-- The words of the interface, one file per language. No language stands in this page itself. -->
+<script src="/static/words/zh-Hant-TW.js"></script>
+<script src="/static/words/en.js"></script>
+<script src="/static/words/ja.js"></script>
+<script src="/static/language.js"></script>
 <script src="/static/theme.js"></script>
 </head>
 <body>
@@ -17,33 +22,42 @@
 </svg>
 <header>
   <strong class="brand"><svg viewBox="0 0 30 30" aria-hidden="true"><path d="M4 22V14M14 22V5M24 22V10" stroke="currentColor" stroke-width="7" stroke-linecap="round"/></svg>orca-bot-dashboard</strong>
-  <nav id="tabs" aria-label="分頁"><a href="/" data-nav data-tab="overview">總覽</a><a href="/wall" data-nav data-tab="wall">專案牆</a></nav>
-  <small id="syncline" class="push">載入中…</small>
-  <button id="theme"></button>
+  <nav id="tabs" data-t-label="page.tabs"><a href="/" data-nav data-tab="overview" data-t="page.overview_tab"></a><a href="/wall" data-nav data-tab="wall" data-t="page.wall"></a></nav>
+  <small id="syncline" class="push"></small>
+  <div class="switches">
+    <button id="language" class="round" aria-haspopup="menu" aria-expanded="false" aria-controls="languages"></button>
+    <div id="languages" role="menu" hidden></div>
+    <button id="theme" class="round"></button>
+  </div>
 </header>
+<noscript>
+  <p lang="en">This page needs JavaScript. Turn it on in your browser and reload.</p>
+  <p lang="ja">このページには JavaScript が必要です。ブラウザで有効にして再読み込みしてください。</p>
+  <p lang="zh-Hant-TW">這個頁面需要 JavaScript。請在瀏覽器裡開啟後重新整理。</p>
+</noscript>
 <main>
-  <div id="banner"><div class="feedback" role="status">正在載入…</div></div>
+  <div id="banner"><div class="feedback" role="status" data-t="common.loading"></div></div>
   <div id="projectbanner"></div>
   <section class="top">
-    <a class="shortcut" href="/wall" data-nav data-pane="board" hidden>‹ 專案牆</a>
-    <h1 id="pagetitle" tabindex="-1">團隊工作總覽</h1>
-    <nav id="ptabs" data-pane="board" aria-label="切換專案" hidden></nav>
+    <a class="shortcut" href="/wall" data-nav data-pane="board" data-t="page.to_wall" hidden></a>
+    <h1 id="pagetitle" tabindex="-1"></h1>
+    <nav id="ptabs" data-pane="board" data-t-label="page.switch" hidden></nav>
     <div id="projectinfo" data-pane="board" hidden></div>
     <div class="tools" id="wfilters" data-pane="wall board" hidden>
-      <span class="control"><span></span><select id="wbot" aria-label="Bot"></select></span>
-      <span class="control"><svg class="icon" aria-hidden="true"><use href="#i-calendar"/></svg><select id="wclosed" aria-label="結案範圍">
-        <option value="7">結案：最近 7 天</option><option value="30">結案：最近 30 天</option><option value="all">結案：全部</option>
+      <span class="control"><span></span><select id="wbot" data-t-label="filter.bot"></select></span>
+      <span class="control"><svg class="icon" aria-hidden="true"><use href="#i-calendar"/></svg><select id="wclosed" data-t-label="filter.closed">
+        <option value="7" data-t="filter.closed_7"></option><option value="30" data-t="filter.closed_30"></option><option value="all" data-t="filter.closed_all"></option>
       </select></span>
-      <small>含取消 · 跨專案不重複計數</small>
+      <small data-t="filter.hint"></small>
     </div>
     <div class="tools" id="period" data-pane="overview">
-      <span class="control"><svg class="icon" aria-hidden="true"><use href="#i-calendar"/></svg><select id="periodkind" aria-label="期間單位">
-        <option value="day">日</option><option value="week">週</option><option value="month">月</option>
+      <span class="control"><svg class="icon" aria-hidden="true"><use href="#i-calendar"/></svg><select id="periodkind" data-t-label="period.unit">
+        <option value="day" data-t="period.day"></option><option value="week" data-t="period.week"></option><option value="month" data-t="period.month"></option>
       </select></span>
-      <button class="btn" id="prev" aria-label="上一期">‹</button>
+      <button class="btn" id="prev" data-t-label="period.previous">‹</button>
       <span id="periodlabel" aria-live="polite"></span>
-      <button class="btn" id="next" aria-label="下一期">›</button>
-      <button class="btn" id="today">今天</button>
+      <button class="btn" id="next" data-t-label="period.next">›</button>
+      <button class="btn" id="today" data-t="period.today"></button>
     </div>
   </section>
 
@@ -55,64 +69,64 @@
     <div class="pair" id="priority"></div>
     <div class="counters" id="counters"></div>
     <section class="activity" aria-labelledby="acttitle">
-      <div><h2 id="acttitle">近七日活動</h2><small id="actsub"></small></div>
+      <div><h2 id="acttitle" data-t="activity.title"></h2><small id="actsub"></small></div>
       <div class="heatstrip" id="heat"></div>
-      <details><summary>依 Bot 檢視</summary><div class="scroll" id="acttable"></div></details>
+      <details><summary data-t="activity.by_bot"></summary><div class="scroll" id="acttable"></div></details>
       <div class="roster" id="roster"></div>
     </section>
     <p class="hint" id="periodline"></p>
     <details class="panel"><summary id="noticeline"></summary><div id="notices"></div></details>
     <div class="pair">
-      <article class="panel"><h2>專案 × 狀態</h2><div class="scroll"><table class="matrix" id="projmatrix"></table></div><div id="projmore"></div></article>
-      <article class="panel"><h2>Bot × 狀態</h2><div class="scroll"><table class="matrix" id="botmatrix"></table></div></article>
+      <article class="panel"><h2 data-t="matrix.projects"></h2><div class="scroll"><table class="matrix" id="projmatrix"></table></div><div id="projmore"></div></article>
+      <article class="panel"><h2 data-t="matrix.bots"></h2><div class="scroll"><table class="matrix" id="botmatrix"></table></div></article>
     </div>
     <article class="panel trend">
       <div>
-        <h2>新增與結案</h2><small id="trendsub"></small>
-        <div><span class="control"><svg class="icon" aria-hidden="true"><use href="#i-calendar"/></svg><select id="trendmode" aria-label="趨勢範圍">
-          <option value="period">每日</option><option value="weeks8">近 8 週</option><option value="months6">近 6 個月</option>
+        <h2 data-t="trend.title"></h2><small id="trendsub"></small>
+        <div><span class="control"><svg class="icon" aria-hidden="true"><use href="#i-calendar"/></svg><select id="trendmode" data-t-label="trend.choose">
+          <option value="period" data-t="trend.daily"></option><option value="weeks8" data-t="trend.weeks"></option><option value="months6" data-t="trend.months"></option>
         </select></span></div>
       </div>
       <div id="chart"></div>
-      <details><summary>以表格檢視</summary><div class="scroll" id="trendtable"></div></details>
+      <details><summary data-t="trend.table"></summary><div class="scroll" id="trendtable"></div></details>
     </article>
     <article class="panel" id="list">
-      <h2>工作清單　<span id="listcount"></span></h2>
+      <h2><span data-t="list.title"></span>&emsp;<span id="listcount"></span></h2>
       <div class="tools">
-        <span class="control"><span></span><select id="fbot" aria-label="Bot"></select></span>
-        <span class="control"><svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg><select id="fproject" aria-label="專案"></select></span>
-        <span class="control"><svg class="icon" aria-hidden="true"><use href="#i-calendar"/></svg><select id="fstatus" aria-label="狀態"></select></span>
+        <span class="control"><span></span><select id="fbot" data-t-label="filter.bot"></select></span>
+        <span class="control"><svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg><select id="fproject" data-t-label="filter.project"></select></span>
+        <span class="control"><svg class="icon" aria-hidden="true"><use href="#i-calendar"/></svg><select id="fstatus" data-t-label="filter.status"></select></span>
         <span id="condchip" class="chip" hidden></span>
-        <button class="btn" data-act="clear" id="clear">清除篩選</button>
+        <button class="btn" data-act="clear" id="clear" data-t="common.clear"></button>
       </div>
       <div id="listempty"></div>
       <table class="list" id="listtable">
         <thead><tr>
-          <th><button data-sort="status">狀態<i></i></button></th><th><button data-sort="title">項目名稱<i></i></button></th>
-          <th><button data-sort="bot">Bot<i></i></button></th><th><button data-sort="project">專案<i></i></button></th>
-          <th><button data-sort="created_at">建立<i></i></button></th><th><button data-sort="last_activity_at">最後活動<i></i></button></th>
-          <th><button data-sort="status_since">已持續<i></i></button></th><th>PR</th>
+          <th><button data-sort="status"><span data-t="filter.status"></span><i></i></button></th><th><button data-sort="title"><span data-t="list.name"></span><i></i></button></th>
+          <th><button data-sort="bot"><span data-t="filter.bot"></span><i></i></button></th><th><button data-sort="project"><span data-t="filter.project"></span><i></i></button></th>
+          <th><button data-sort="created_at"><span data-t="list.created"></span><i></i></button></th><th><button data-sort="last_activity_at"><span data-t="list.activity"></span><i></i></button></th>
+          <th><button data-sort="status_since"><span data-t="list.duration"></span><i></i></button></th><th>PR</th>
         </tr></thead>
         <tbody id="rows"></tbody>
       </table>
       <div class="pages" id="pages"></div>
     </article>
     <footer>
-      只計入已建立項目（item）的工作。拆分方式會影響件數，請勿用於績效評比。期間只影響新增、已完成、已取消和趨勢。<br>
-      「未知」和「—」表示資料不足以判定，不會推算。專案依對照檔 projects.ini 判斷。服務執行時每 15 分鐘及開啟頁面時同步。
+      <span data-t="footer.count"></span><br>
+      <span data-t="footer.unknown"></span>
     </footer>
   </div>
   </div>
 </main>
 <dialog id="item" aria-labelledby="itemtitle">
   <div class="dlg">
-    <div class="dhead"><span id="itemface"></span><b>工作項目　<span id="itemnum"></span></b><button id="itemclose" class="push" aria-label="關閉">✕</button></div>
+    <div class="dhead"><span id="itemface"></span><b><span data-t="item.heading"></span>&emsp;<span id="itemnum"></span></b><button id="itemclose" class="push" data-t-label="item.close">✕</button></div>
     <div class="reading" id="itemreading">
       <div id="itemstatus"></div>
       <h2 id="itemtitle"></h2>
       <p id="itemmeta"></p>
       <div id="itembody"></div>
-      <button class="btn" id="itemdone">關閉</button>
+      <button class="btn" id="itemdone" data-t="item.close"></button>
     </div>
   </div>
 </dialog>

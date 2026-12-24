@@ -2,7 +2,7 @@
 
 How the pages look and why. The pages themselves are the reference: every colour, size and time is in `static/tokens.css`, the components are in `static/style.css`, and there is no second copy for documentation.
 
-This unofficial, read-only dashboard puts decisions first and stalled work second. The three-bar mark stands beside the full project name `orca-bot-dashboard`. The pages are called 總覽 and 專案牆.
+This unofficial, read-only dashboard puts decisions first and stalled work second. The three-bar mark stands beside the full project name `orca-bot-dashboard`. This document uses the English names of the pages and labels; the other languages are in the table under [Languages](#languages).
 
 ## Colours, type and space
 
@@ -13,7 +13,7 @@ This unofficial, read-only dashboard puts decisions first and stalled work secon
 - System fonts, tabular numbers, a 4 px scale from `--s1` to `--s6`.
 - Text reaches a contrast of at least 4.5:1 in both themes.
 
-`light-dark()` keeps both themes of a colour in one line. The system decides which one is shown. The one round button in the header changes to the other theme and shows where it leads: a moon to dark, a sun to light. A choice is stored under `dashboard.appearance` only while it differs from the system. The button is in the header only, not in the item window.
+`light-dark()` keeps both themes of a colour in one line. The system decides which one is shown. The round button at the right end of the header changes to the other theme and shows where it leads: a moon to dark, a sun to light. A choice is stored under `dashboard.appearance` only while it differs from the system. This button and the one for the language stand side by side, in the header only, not in the item window.
 
 ## States
 
@@ -23,25 +23,84 @@ Links, buttons and labelled selects are the native ones. A select sits in a pill
 
 ## Order
 
-Counters, the wall, the matrices and stacked groups use 待你處理 → 等待中 → 進行中 → 已規劃 → 結案, so what needs the owner comes first. Only the board follows the work itself: 已規劃 → 進行中 → 等待中 → 待你處理 → 結案. The matrices keep 已完成 and 已取消 apart. 已取消 is never struck through.
+Counters, the wall, the matrices and stacked groups use Needs you → Waiting → In progress → Planned → Closed, so what needs the owner comes first. Only the board follows the work itself: Planned → In progress → Waiting → Needs you → Closed. The matrices keep Done and Canceled apart. Canceled is never struck through.
 
 ## Words and times
 
 - A face always has its name beside it, or as its label in a row of faces.
 - Questions and reasons are shown as they were written.
-- Minutes below one hour, whole hours below 24 hours, whole days after that. Exactly 24 hours is 1 天 without a warning; the warning starts after that. A new note on the same status changes the reason, not the clock.
+- Minutes below one hour, whole hours below 24 hours, whole days after that. Exactly 24 hours is 1 day without a warning; the warning starts after that. A new note on the same status changes the reason, not the clock.
 - All dates use the time zone of the computer.
 - Labels may grow, and long identifiers wrap anywhere.
 
+## Languages
+
+The pages speak Traditional Chinese (Taiwan), English and Japanese. The languages of the browser decide, in their order: any kind of Chinese gets the Chinese pages, Japanese and English their own, and a browser with none of them gets English. The globe button opens a menu with every language in its own name. A choice is stored under `dashboard.language`; a stored value that is no language here counts as no choice. The page changes without a reload and keeps filters, unfolded parts, the open item, the place and the focus.
+
+### Where the words are
+
+`static/words/` has one file per language with all its words and date formats. `static/language.js` picks the language and fills in the values. No word stands in `index.html` or in another script. The server has no sentences for the pages either: it sends a code with values, and the page has a sentence for each code (`server.…`). `dashboard/messages.py` holds the same English sentences for the terminal, whose output is always English.
+
+- A key names a place and a meaning (`wait.none_now`), not a word. The same meaning uses the same key everywhere.
+- A sentence is whole and has places for its values: `"{from}–{to} of {n}"`. It is never put together from pieces, because the order differs between languages. Parts that stand side by side, such as "3 days · Acorn", may be joined.
+- Where a number decides the form, English has `{"one": …, "other": …}`, chosen by `{n}`.
+- `t()` gives text, `tHtml()` gives HTML in which the words and all values are escaped. Only HTML that this program made goes in unescaped, marked with `safeHtml()`. A word file never contains HTML.
+- Numbers, dates and durations come from `Intl`. The server sends days as `2026-12-24` and moments in ms; moments are shown in the time zone of the server. Chinese has a space between a number and a word (24 日), Japanese has none (24日).
+
+### How the words are written
+
+Short and natural, as a product made in that language would say it, not word for word.
+
+| English | 繁體中文 | 日本語 | |
+|---|---|---|---|
+| Overview, Team overview | 總覽、團隊工作總覽 | 概要、チームの作業状況 | page |
+| Project wall | 專案牆 | プロジェクト一覧 | page |
+| Board | 看板 | ボード | page |
+| Item | 項目、工作 | 作業 | |
+| Needs you | 待你處理 | 要対応 | status |
+| Waiting | 等待中 | 待ち | status |
+| In progress | 進行中 | 進行中 | status |
+| Planned | 已規劃 | 予定 | status |
+| Done | 已完成 | 完了 | status |
+| Canceled | 已取消 | キャンセル | status |
+| Closed (done or canceled) | 結案 | 終了 | |
+| Open | 未結案 | 未終了 | |
+| No project | 未分類 | 未分類 | group |
+| Unknown | 未知 | 不明 | |
+
+- **English:** sentence case, American spelling, 24-hour times, “curly quotes”, no full stop after a label. A message of the server that is put into a sentence begins with a small letter and has no full stop.
+- **繁體中文:** the words of Taiwan, full-width punctuation, 「」 for quotes, a space between Chinese and Latin letters or numbers.
+- **日本語:** です・ます in full sentences, nouns for labels. Full-width punctuation, half-width numbers without a space.
+- The three READMEs use the words of the pages.
+
+### Texts from outside
+
+Titles, notes, comments and names are never translated, and nobody says which language they are in. The same character can look different in Chinese and Japanese, so they do not simply take the language of the page:
+
+- A text with kana has `lang="ja"`, because only Japanese uses kana.
+- Any other text has `lang=""`, "not known". On the Chinese page it has the same fonts as the page. On the English and the Japanese page no Chinese or Japanese font is named for it, so the system picks one, in the order of the reader's own languages.
+
+A few things inside these texts were written by this program: `[已遮蔽]` for a masked value, the last line that counts the images of a comment, and 擁有者 for the owner. They are stored in Chinese and shown in the language of the page. The group of items without a project is called 未分類 in the data and in addresses, whatever the page shows.
+
+What picks a sentence, a question or a project out of these texts (`dashboard/text.py`, `dashboard/projects.py`) works for all three languages, whatever the page speaks.
+
+### Adding a language
+
+1. Copy `static/words/en.js` to `static/words/<tag>.js`. The tag is the one for `lang`, such as `fr` or `pt-BR`. Change the tag, `name` (in its own language), `locale`, `dates` and all words. For the forms that a number decides, use the names of `Intl.PluralRules`; `other` is always needed.
+2. Load the file in `static/index.html`. The order there is the order in the menu, and decides between two languages that share their first part, such as `zh`. Add a line to `<noscript>`.
+3. If the language needs fonts of its own, name them beside the others in `static/tokens.css`.
+4. Run `make test`. It names every key that is missing, unknown or has other values. The test asks for the forms of English only; widen `test_forms_for_one_and_many` if the new language has others, and add the tag to `test_the_page_loads_every_language`.
+5. Look at every page and state at 420, 900, 1440 and 1920 px in both themes, and check the sentence rules in `dashboard/text.py` for this language.
+
 ## Pages
 
-**總覽.** 等你決定 shows up to five questions, 等待最久 the three longest waits, and 查看全部 only when there are more. A block with nothing in it is one quiet line without a heading, and the other one takes the full width; the line speaks of now only after a good sync and a good load. Then one counter per status, the last seven days, undelivered messages with items that had no activity for 72 hours, the two matrices, the trend and the list. Only numbers above zero filter the list; zero is a quiet dash. The period changes new, completed and canceled items and the trend. Open counts always come from the last successful sync.
+**Overview.** Needs your decision shows up to five questions, Longest waits the three longest ones, and See all only when there are more. A block with nothing in it is one quiet line without a heading, and the other one takes the full width; the line speaks of now only after a good sync and a good load. Then one counter per status, the last seven days, undelivered messages with items that had no activity for 72 hours, the two matrices, the trend and the list. Only numbers above zero filter the list; zero is a quiet dash. The period changes new, completed and canceled items and the trend. Open counts always come from the last successful sync.
 
-**專案牆.** The headings stay on top. Projects are sorted by decisions, waits that are too long, open items and name, with 未分類 last. A cell shows 3, 4, 3, 3 and 4 items before 還有 N 件, and the title of a closed item takes one line. From 801 to 1120 px the face, 已取消 and the time move above the title; at 800 px and below everything is stacked. Four rows fit into 1440 × 900 with a normal amount of work.
+**Project wall.** The headings stay on top. Projects are sorted by decisions, waits that are too long, open items and name, with No project last. A cell shows 3, 4, 3, 3 and 4 items before "N more", and the title of a closed item takes one line. From 801 to 1120 px the face, Canceled and the time move above the title; at 800 px and below everything is stacked. Four rows fit into 1440 × 900 with a normal amount of work.
 
-**專案看板.** One project from plan to outcome. The title of a card opens the item; links to pull requests and other projects are separate. At 900 px and below the columns are stacked; a little above that only the board itself scrolls sideways.
+**Project board.** One project from plan to outcome. The title of a card opens the item; links to pull requests and other projects are separate. At 900 px and below the columns are stacked; a little above that only the board itself scrolls sideways.
 
-**工作項目.** A native dialog, up to 860 px or 92 % wide and 88 % high, that scrolls inside. It opens with the focus on its close button and closes with Escape, the buttons or a click beside it. The focus then returns to where it was. 尚未同步內容, Orca 已不保留 and （未填寫） are three different things.
+**Item.** A native dialog, up to 860 px or 92 % wide and 88 % high, that scrolls inside. It opens with the focus on its close button and closes with Escape, the buttons or a click beside it. The focus then returns to where it was. Not synced yet, No longer in Orca and (not filled in) are three different things.
 
 ## Faces
 
@@ -58,13 +117,13 @@ A face is drawn from the bot's name, so any team works without pictures.
 A chart shows only what the database knows. **A gap is not a zero.**
 
 - The seven days end with the date of the last successful sync.
-- A counter shows two different things. The large number is a total: the items that have the status now, and for 結案 the items closed in the chosen period (總覽) or range (專案牆). The line is a flow: the items that entered the status, or were closed, on each of the seven days. The line does not add up to the number.
-- The line counts each item once per day and status it entered; a new note on the same status is no entry. 結案 goes by closing time and includes canceled items.
+- A counter shows two different things. The large number is a total: the items that have the status now, and for Closed the items closed in the chosen period (overview) or range (wall). The line is a flow: the items that entered the status, or were closed, on each of the seven days. The line does not add up to the number.
+- The line counts each item once per day and status it entered; a new note on the same status is no entry. Closed goes by closing time and includes canceled items.
 - The activity counts status changes and comments of bots, not of the owner. The table per bot uses the bands 0, 1, 2–3, 4–7 and 8 or more; the totals compare with the busiest day.
 - The trend shows created and closed items per day, week (from Monday) or month.
 - An item with an unknown time is on no day, least of all today.
 - A day is unknown before the first item, after the last successful sync, while an item number is missing (Orca numbers items one after the other), and for status changes also where an item's earlier events are gone.
-- A gap breaks the line; a day or month without data has a dash. With fewer than two known days there is no line, and a trend without any data says 資料不足.
+- A gap breaks the line; a day or month without data has a dash. With fewer than two known days there is no line, and a trend without any data says "Not enough data".
 - Every chart has its dates and values as text: in its label, and as a table for the activity and the trend.
 
 ## If a page is added later

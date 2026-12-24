@@ -78,6 +78,10 @@ class DatabaseTest(unittest.TestCase):
         conn.execute("UPDATE items SET updated_at=updated_at")
         return conn
 
+    def test_errors_are_codes(self):
+        for path in ("/api/item/99", "/api/item/x", "/api/avatar?name=x", "/api/nothing", "/static/nothing.js"):
+            self.assertEqual(self.status(path), (404, {"error": {"code": "not_found"}}), path)
+
     def test_a_very_large_item_number_is_just_not_found(self):
         for digits in (19, 30, 5000):
             self.assertEqual(self.status("/api/item/" + "9" * digits)[0], 404, digits)
@@ -102,7 +106,7 @@ class DatabaseTest(unittest.TestCase):
         other = self.lock()
         for path in self.PAGES:
             code, body = self.status(path)
-            self.assertEqual((code, "資料庫" in body["error"]), (503, True), path)
+            self.assertEqual((code, body["error"]), (503, {"code": "db_not_read"}), path)
         self.assertTrue(self.logged)
         other.close()
         self.assertEqual(self.status("/api/view")[0], 200)
@@ -110,7 +114,7 @@ class DatabaseTest(unittest.TestCase):
     def test_a_sync_that_cannot_write_says_so_and_the_next_one_works(self):
         other = self.lock()
         ok, error = sync.run_sync(self.db, cli=FakeCli({}, {}, []), log=self.logged.append)
-        self.assertEqual((ok, "資料庫" in error, sync.is_syncing()), (False, True, False))
+        self.assertEqual((ok, "database" in error, sync.is_syncing()), (False, True, False))
         other.close()
         self.assertTrue(sync.run_sync(self.db, cli=FakeCli({}, {}, []), log=lambda *_: None)[0])
 

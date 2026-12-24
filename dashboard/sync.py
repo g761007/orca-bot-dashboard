@@ -7,11 +7,12 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
-from . import store
+from . import messages, store
+from .messages import Problem
 from .orca_cli import OrcaCli, OrcaError
 from .privacy import mask_text, pr_ref_parts, pr_url
 
-OWNER_LABEL = "擁有者"
+OWNER_LABEL = "擁有者"  # as stored since the first version; the pages go by actor_kind and translate it
 RETRY_ALWAYS_MS = 2 * 3600000
 RETRY_EVERY = 8  # rounds, about two hours
 
@@ -109,13 +110,19 @@ def bot_ids(raw_items):
 
 
 def _comment_text(data):
+    """The text of a comment, then the questions it lacks, then a line that counts its images.
+
+    That line is stored in Chinese; text.py leaves it out and the pages translate it.
+    """
     parts = [data.get("text") or ""]
     ask = data.get("ask") if isinstance(data.get("ask"), dict) else {}
     for q in ask.get("questions") or []:
         if q.get("prompt") and q["prompt"] in parts[0]:
             continue  # the bot already wrote the question into the comment
-        opts = "／".join(o.get("label", "") for o in q.get("options") or [] if isinstance(o, dict))
-        parts.append("• %s%s" % (q.get("prompt") or "", "（%s）" % opts if opts else ""))
+        prompt, labels = q.get("prompt") or "", [o.get("label", "") for o in q.get("options") or [] if isinstance(o, dict)]
+        between, around = (" / ", " (%s)") if "".join([prompt, *labels]).isascii() else ("／", "（%s）")
+        opts = between.join(labels)
+        parts.append("• %s%s" % (prompt, around % opts if opts else ""))
     if data.get("images"):
         parts.append("（附圖 %d 張，未保存）" % len(data["images"]))
     return "\n".join(p for p in parts if p) or None
@@ -196,15 +203,18 @@ def _try_again(state, raw, now, round_number):
 
 
 def run_sync(db_path, cli=None, log=print, workers=4):
-    """One full sync. Returns (ok, error). Never raises for errors of Orca or the database."""
+    """One full sync. Returns (ok, error), the error in English for the terminal.
+
+    Never raises for errors of Orca or the database.
+    """
     if not _lock.acquire(blocking=False):
-        return False, "已有同步在進行"
+        return False, str(Problem("sync_running"))
     conn = None
     try:
         conn = store.connect(db_path, log=log)
         return _run(conn, cli, log, workers)
     except sqlite3.Error as e:  # so this round could not be recorded either
-        return False, "資料庫寫不進去，可能正被別的程式使用（%s）" % e
+        return False, str(Problem("db_not_written", reason=str(e)))
     finally:
         if conn:
             conn.close()
@@ -233,7 +243,7 @@ def _run(conn, cli, log, workers):
                 for c in cli.chats(b):
                     chat_bots[c["id"]] = b
             except OrcaError as e:
-                errors.append(str(e))
+                errors.append(e)
 
         raw_items = []
         for b in bots:
@@ -255,7 +265,7 @@ def _run(conn, cli, log, workers):
             elif new or state["events_complete"] or _try_again(state, raw, started, sync_id):
                 need_events.append((row["number"], None, last_id))
         conn.commit()
-        log("items: %d（需要更新事件：%d）" % (items_seen, len(need_events)))
+        log("items: %d (%d with something new)" % (items_seen, len(need_events)))
 
         incomplete = 0
         with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -264,8 +274,8 @@ def _run(conn, cli, log, workers):
                 try:
                     evs = fut.result()
                 except Exception as e:  # one unreadable item must not stop the others
-                    errors.append(str(e) if isinstance(e, OrcaError)
-                                  else "看不懂 orca 回傳的項目 #%d（%s）" % (number, type(e).__name__))
+                    errors.append(e if isinstance(e, OrcaError)
+                                  else Problem("item_unreadable", number=number, type=type(e).__name__))
                     store.mark_events_unread(conn, number, last_id)
                     incomplete += 1
                 else:
@@ -273,7 +283,7 @@ def _run(conn, cli, log, workers):
                     cursor = evs[-1]["event_id"] if evs else None
                     incomplete += not store.mark_events_read(conn, number, last_id, cursor)
                 conn.commit()
-        log("events: 新增 %d" % events_added + ("（%d 個項目沒讀完整，之後會再試）" % incomplete if incomplete else ""))
+        log("events: %d new" % events_added + (" (%d items could not be read completely; they will be read again)" % incomplete if incomplete else ""))
 
         for raw in cli.inbox():
             store.upsert_message(conn, parse_message(raw, chat_bots, set(bots)), started)
@@ -281,9 +291,9 @@ def _run(conn, cli, log, workers):
         conn.commit()
         log("messages: %d" % messages_seen)
     except OrcaError as e:
-        errors.append(str(e))
+        errors.append(e)
     except Exception as e:  # keep the service alive; record the failure
-        errors.append("%s: %s" % (type(e).__name__, e))
-    error = mask_text("；".join(errors[:3])) if errors else None
-    store.finish_sync(conn, sync_id, now_ms(), not errors, error, items_seen, events_added, messages_seen)
-    return (not errors), error
+        errors.append(Problem("unexpected", detail="%s: %s" % (type(e).__name__, e)))
+    store.finish_sync(conn, sync_id, now_ms(), not errors, messages.to_text(errors[:3]) if errors else None,
+                      items_seen, events_added, messages_seen)
+    return not errors, mask_text("; ".join(map(str, errors[:3]))) if errors else None

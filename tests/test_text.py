@@ -92,6 +92,37 @@ class FirstSentenceTest(unittest.TestCase):
             ("按「送出。」之後會更新（約 3 秒。）才對。好。", "按「送出。」之後會更新（約 3 秒。）才對。"),
         ))
 
+    def test_a_full_stop_ends_a_sentence_only_where_it_really_does(self):
+        self.check((
+            ("Moved to 1.4.0 and main.py on example.com. Next is the review.", "Moved to 1.4.0 and main.py on example.com."),
+            ("Pick a tool, e.g. Make, i.e. GNU Make. Then stop.", "Pick a tool, e.g. Make, i.e. GNU Make."),
+            ("Uploaded v0.8 (6). Waiting for the store.", "Uploaded v0.8 (6)."),
+            ("Build v0.8 (6) is up. Please try it.", "Build v0.8 (6) is up."),
+            ("Upgraded to 1.4.0. Next is the review.", "Upgraded to 1.4.0."),
+            ("The answer is 42. Next question.", "The answer is 42."),
+            ("Fixed the crash. 3 tests are new.", "Fixed the crash."),
+            ("See No. 5 and approx. 30 others, until Dec. 24. Then we ship.", "See No. 5 and approx. 30 others, until Dec. 24."),
+            ("Is it done? No. Next week.", "Is it done?"), ("No. Next week.", "No."),
+            ("Steps: 1. Merge 2. Tag 3. Upload. Done.", "Steps: 1. Merge 2. Tag 3. Upload."),
+            ("The build is green. iOS comes next.", "The build is green."),
+            ("Waiting for approx. two more, etc. and so on. Bye.", "Waiting for approx. two more, etc. and so on."),
+            ('The button says "Stop. Now." and works. Good.', 'The button says "Stop. Now." and works.'),
+            ('It said "Stop." Then it ended.', 'It said "Stop."'), ("It said “Stop.” Then it ended.", "It said “Stop.”"),
+            ("Really?! Yes.", "Really?!"), ("Wait... What? Yes.", "Wait..."),
+        ))
+
+    def test_japanese_sentences(self):
+        self.check((
+            ("レビューが終わりました。次は公開です。", "レビューが終わりました。"),
+            ("本当に消しますか？はい。", "本当に消しますか？"), ("できました！次へ進みます。", "できました！"),
+            ("「保存。」を押すと、1.4.0（ベータ。）になります。次へ。", "「保存。」を押すと、1.4.0（ベータ。）になります。"),
+            ("main.py を直しました。example.com で確認できます。", "main.py を直しました。"),
+            ("- **重要：** 設定を変えました。\n- 次", "重要： 設定を変えました。"),
+        ))
+
+    def test_half_width_marks_between_chinese_or_japanese_words(self):
+        self.check((("可以嗎?可以。", "可以嗎?"), ("好了!接著做。", "好了!"), ("いいですか?はい。", "いいですか?")))
+
     def test_markdown_is_removed(self):
         self.check((
             ("\n\n## 完成了，等你看 ##\n\n內文。", "完成了，等你看"),
@@ -154,6 +185,15 @@ class OwnerQuestionTest(unittest.TestCase):
 
     def test_question_without_options(self):
         self.assertEqual(owner_question("收到。\n\n有哪幾點要改？"), ("有哪幾點要改？", 1))
+
+    def test_questions_in_every_language_whatever_the_question_mark(self):
+        for last in ("Which one do you want?", "Which one do you want？", "要用哪一個？", "要用哪個?請回覆", "どちらにしますか？",
+                     "どちらにしますか?", "どちらにしますか。", "この案でよいでしょうか", "**この案でよいですか。**"):
+            self.assertEqual(owner_question("Done. 完了。\n\n" + last), (last.strip("*"), 1), last)
+        self.assertEqual(owner_question("Two ways.\n\n1. Which colour?\n   - Red\n   - Blue\n\n2. When?\n   - Today"),
+                         ("Which colour?", 2))
+        for text in ("See https://a.example/?b=2", "完了しました。\n確かに静かなほか"):  # no question
+            self.assertEqual(owner_question(text)[0], text.split("\n")[0], text)
 
     def test_no_question_uses_the_first_sentence(self):
         self.assertEqual(owner_question("輪到你：把海報貼到門口。貼完說一聲。"), ("輪到你：把海報貼到門口。", 1))

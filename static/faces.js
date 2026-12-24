@@ -4,7 +4,7 @@
 
 const FACE_COLORS = 12;   // --face-0 to --face-11 in tokens.css
 const FACE_FEATURES = 16; // 4 kinds of ears x 4 kinds of eyes
-const NO_BOT = "未知";
+const NO_BOT = null; // Orca did not say which bot
 const faceTraits = new Map(); // name in NFC -> { hash, color, feature }
 const facePictures = new Map(); // bot name -> object URL of the owner's picture, once decoded
 const askedPictures = new Set();

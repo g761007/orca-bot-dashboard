@@ -75,9 +75,11 @@ const ODD = ["小幫手", "🤖", "constructor", "__proto__", "a\"b<c>'d;e", "<i
     }).join(" | ");
   });
   await check("an unknown sender has no face and takes none", () => {
-    const before = faceTraits.size, box = draw(face("未知"));
+    const before = faceTraits.size, box = draw(face(NO_BOT));
     return box.textContent === "?" && !box.querySelector("svg") && faceTraits.size === before ? "" : box.innerHTML;
   });
+  await check("a bot that is really called Unknown or 未知 has a face like any other", () =>
+    ["Unknown", "未知", "不明", "null"].filter((n) => !draw(face(n)).querySelector("svg")).join());
   await check("the page's own helper takes no face from the team", () => {
     const before = faceTraits.size;
     return draw(helperFace(3)).querySelector("svg") && faceTraits.size === before ? "" : "took one";

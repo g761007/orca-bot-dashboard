@@ -159,16 +159,18 @@ def upsert_item(conn, row, now):
     )
 
 
-def _mask_links(stored):
-    """The links column is JSON, so its texts are masked one by one. As in sync.parse_links, an
-    address that would have to be masked is no address any more."""
+def _mask_json(stored):
+    """The links and the error of a sync are JSON, a list of objects, so their texts are masked one by
+    one. As in sync.parse_links, an address that would have to be masked is no address any more."""
     try:
-        links = json.loads(stored)
-    except ValueError:  # never written by this program, but it must not stop the rest
-        return mask_text(stored)
+        rows = json.loads(stored)
+    except ValueError:
+        rows = None
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        return mask_text(stored)  # an error that an older version stored as a sentence
     masked = [{key: value if not isinstance(value, str) or mask_text(value) == value
-               else None if key == "url" else mask_text(value) for key, value in link.items()} for link in links]
-    return stored if masked == links else json.dumps(masked, ensure_ascii=False)
+               else None if key == "url" else mask_text(value) for key, value in row.items()} for row in rows]
+    return stored if masked == rows else json.dumps(masked, ensure_ascii=False)
 
 
 def mask_stored_texts(conn):
@@ -193,7 +195,7 @@ def mask_stored_texts(conn):
                     seen += 1
                     for column in columns:
                         old = row[column]
-                        new = old and (_mask_links(old) if column == "links" else mask_text(old))
+                        new = old and (_mask_json(old) if column in ("links", "error") else mask_text(old))
                         if new != old:
                             conn.execute("UPDATE %s SET %s=? WHERE rowid=?" % (table, column), (new, row["id"]))
                             changed += 1
@@ -210,14 +212,15 @@ def _drop_old_bytes(conn, path, changed, log):
 
     The masking is valid without it, so a failure is no reason to stop, only to say what is left to do.
     """
-    done = "已依新規則重新遮蔽以前存的內容（改了 %d 段）" % changed
+    done = "Texts stored earlier are masked again under the new rules (%d changed)" % changed
     try:
         conn.execute("VACUUM")
         if conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
-            raise sqlite3.OperationalError("另一個程式正開著資料庫")
+            raise sqlite3.OperationalError("another program has the database open")
         log(done)
     except sqlite3.Error as e:
-        log("%s，但檔案裡還留有舊的文字（%s）。請停止服務，確認磁碟空間足夠後執行一次：sqlite3 %s %s" % (
+        log("%s, but the file still holds the old ones (%s). Stop the dashboard, make sure that the disk has room, "
+            "and run once: sqlite3 %s %s" % (
             done, e, shlex.quote(os.path.abspath(path)), shlex.quote("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")))
 
 
@@ -343,7 +346,7 @@ def load_item_content(conn, number):
     d = dict(r)
     d["links"] = json.loads(d["links"]) if d["links"] else None
     d["events"] = [dict(e) for e in conn.execute(
-        "SELECT kind, at, author, from_status, to_status, text FROM events "
+        "SELECT kind, actor_kind, at, author, from_status, to_status, text FROM events "
         "WHERE item_number=? ORDER BY at, event_id", (number,),
     )]
     return d

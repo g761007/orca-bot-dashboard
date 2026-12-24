@@ -20,7 +20,7 @@ const SELECTS = /^(wbot|wclosed|periodkind|trendmode|fbot|fproject|fstatus|pmore
 document.getElementById = (id) => {
   if (!byId(id)) {
     const box = document.createElement("div");
-    const el = document.createElement(SELECTS.test(id) ? "select" : id === "item" ? "dialog" : /^(theme|prev|next|today|itemclose|itemdone)$/.test(id) ? "button" : "div");
+    const el = document.createElement(SELECTS.test(id) ? "select" : id === "item" ? "dialog" : /^(theme|language|prev|next|today|itemclose|itemdone)$/.test(id) ? "button" : "div");
     el.id = id;
     box.append(document.createElement("span"), el);
     byId("stage").append(box);
@@ -50,10 +50,22 @@ window.setTimeout = ((real) => (fn, ms, ...rest) => (ms >= 1000 ? timers.push(fn
 const minutes = [];
 window.setInterval = (fn) => minutes.push(fn);
 AbortSignal.timeout = (ms) => { const c = new AbortController(); timers.push(() => c.abort(new DOMException(`${ms} ms`, "TimeoutError"))); return c.signal; };
+let storageWorks = true;
+const stored = {};
+Object.defineProperty(window, "localStorage", { value: {
+  getItem(k) { if (!storageWorks) throw new DOMException("no"); return stored[k] ?? null; },
+  setItem(k, v) { if (!storageWorks) throw new DOMException("no"); stored[k] = String(v); },
+  removeItem(k) { if (!storageWorks) throw new DOMException("no"); delete stored[k]; },
+} });
+Object.defineProperty(navigator, "languages", { value: ["zh-TW"] }); // the words below are the Chinese ones
 const failures = [];
 window.addEventListener("unhandledrejection", (e) => { failures.push(`unhandled: ${e.reason}`); e.preventDefault(); });
 window.addEventListener("error", (e) => failures.push(`error: ${e.message}`));
 </script>
+<script src="../static/words/zh-Hant-TW.js"></script>
+<script src="../static/words/en.js"></script>
+<script src="../static/words/ja.js"></script>
+<script src="../static/language.js"></script>
 <script src="../static/theme.js"></script>
 <script src="../static/markdown.js"></script>
 <script src="../static/faces.js"></script>
@@ -64,7 +76,7 @@ window.addEventListener("error", (e) => failures.push(`error: ${e.message}`));
 <script>
 "use strict";
 const HOUR = 3600000, NOW = Date.UTC(2026, 11, 24, 8);
-const DAYS = ["12/18", "12/19", "12/20", "12/21", "12/22", "12/23", "12/24"];
+const DAYS = ["2026-12-18", "2026-12-19", "2026-12-20", "2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24"];
 const STATUSES = ["needs_you", "waiting", "in_progress", "planned"];
 const none = (value) => Object.fromEntries([...STATUSES, "closed"].map((s) => [s, value]));
 const item = (number, project) => ({ number, title: `Item ${number}`, bot: "Nova", project, projects: [project], status: "planned", open: true,
@@ -77,12 +89,12 @@ function view({ kind = "month", anchor = "2026-12-24", current = true, items = [
   const cells = Object.fromEntries([...STATUSES, "done", "canceled"].map((s) => [s, 0]));
   return {
     now: NOW, zone: "UTC", bots, items, pictures, project_error: null, project_file_missing: false,
-    period: { kind, anchor, label: `${kind} ${anchor}`, start: 0, end: 1, prev: "2026-11-01", next: current ? null : "2026-12-01", is_current: current },
+    period: { kind, anchor, first: anchor, last: anchor, start: 0, end: 1, prev: "2026-11-01", next: current ? null : "2026-12-01", is_current: current },
     counts: { ...cells, planned: items.length - needs - waits, needs_you: needs, waiting: waits, open_total: items.length, unknown_open: 0, created: 0 },
     bot_matrix: [], project_matrix: [], priority: { needs_you: numbers("needs_you").map((number) => ({ number, title: `Item ${number}`, question: "A or B?", questions: 1 })),
       waiting: numbers("waiting").map((number) => ({ number, title: `Item ${number}`, note: "for C", overdue: false })) },
     attention: { stalled: { count: 0, max_age: null, days: 3 }, undelivered: { count: 0, rows: [] } },
-    trend: { buckets: [{ label: "2026/12", covered: true, future: false, opened: {}, closed: {} }] },
+    trend: { buckets: [{ date: "2026-12-01", covered: true, future: false, opened: {}, closed: {} }] },
     week: { days: DAYS, entered: none(Array(7).fill(bots.length ? 0 : null)), activity: Object.fromEntries(bots.map((b) => [b, Array(7).fill(0)])) },
     sync: { last_ok_at: NOW, last_attempt_at: NOW, last_error: null, syncing: false, ...sync },
   };
@@ -116,6 +128,7 @@ async function check(name, fn) {
 // A page as it is after loading, on the given tab, with nothing on its way.
 async function start(tab, project = "") {
   requests.length = 0; timers.length = 0;
+  for (const id of ["wall", "board", "ptabs", "projectinfo"]) document.getElementById(id).innerHTML = ""; // a new page
   facePictures.clear(); askedPictures.clear();
   Object.assign(state, { tab, boardProject: project, view: null, wall: null, board: null, kind: "month", trend: "months6", anchor: null,
     bot: "", project: "", status: "open", cond: null, wallBot: "", wallClosed: "7" });
@@ -148,7 +161,7 @@ async function start(tab, project = "") {
   await check("a locked database shows the message of the server, and the next load removes it", async () => {
     await start("overview");
     loadView(); await wait();
-    open_("/api/view")[0].ok({ error: "資料庫暫時讀不到" }, 503); await wait();
+    open_("/api/view")[0].ok({ error: { code: "db_not_read" } }, 503); await wait();
     const during = text("banner");
     answerAtOnce = everything; await loadView(); await wait(); answerAtOnce = null;
     return /資料庫暫時讀不到/.test(during) && text("banner") === "" ? "" : `${during} | ${text("banner")}`;
@@ -301,7 +314,7 @@ async function start(tab, project = "") {
   });
   await check("after a failed sync or a failed load the line does not speak of now", async () => {
     await start("overview");
-    const got = [await refresh({ sync: { last_error: "x" } }), await refresh({})];
+    const got = [await refresh({ sync: { last_error: [{ code: "orca_missing" }] } }), await refresh({})];
     loadView(); await wait(); open_("/api/view")[0].fail(); await wait();
     got.push(parts_(), await refresh({}));
     const old = ["最後一次同步時沒有等你決定的事。", "最後一次同步時沒有等待中的工作。"], now = ["現在沒有等你決定的事。", "現在沒有等待中的工作。"];
@@ -359,6 +372,168 @@ async function start(tab, project = "") {
     const got = document.activeElement.id;
     stage.hidden = true;
     return same(got, "pagetitle");
+  });
+
+  // ---- another language on an open page
+  const choose = switchLanguage;
+  const many = Array.from({ length: 25 }, (_, i) => item(31 + i, i % 2 ? "Acorn" : "Birch"));
+  await check("a change of the language keeps filters, sorting, page, condition and open parts", async () => {
+    await start("overview");
+    loadView(); await wait(); open_("/api/view")[0].ok(view({ items: many })); await wait();
+    Object.assign(state, { bot: "Nova", project: "Acorn", status: "planned", sort: { key: "title", dir: -1 }, page: 1, projAll: true }); render();
+    const seen = () => [...["fbot", "fproject", "fstatus"].map((id) => document.getElementById(id).value), text("listcount"), [...document.querySelectorAll("#rows .open")].map((b) => b.dataset.item), state.page, state.sort, state.projAll];
+    const before = seen(); requests.length = 0;
+    choose("en");
+    const english = [document.getElementById("fstatus").selectedOptions[0].textContent, text("pages").includes("page 2 of 2")];
+    choose("zh-Hant-TW");
+    return same(seen(), before) || same(english, ["Planned", true]) || same(requests.length, 0);
+  });
+  await check("it keeps what is unfolded on the wall, its filters and the focus", async () => {
+    await start("wall");
+    const cards = Array.from({ length: 6 }, (_, i) => ({ number: i + 1, title: `Item ${i + 1}`, full_title: `Item ${i + 1}`, bot: "Nova", status: "planned", since: NOW, also: [], prs: [] }));
+    const w = wall("Acorn"); w.lanes[0].cells.planned = { count: 6, more: 3, items: cards }; w.lanes.push({ ...wall("Birch").lanes[0] }); w.idle = [{ name: "Cedar", last_closed_at: NOW, closed: cell() }];
+    setWallFilter({ wallClosed: "30" }); await wait(); open_("/api/wall")[0].ok({ ...w, closed: "30" }); await wait();
+    for (const fk of ["more|Acorn|planned", "fold|Birch", "idle|Cedar"]) document.querySelector(`[data-fk="${fk}"]`).click();
+    stage.hidden = false; document.querySelector('[data-fk="item|Acorn|5"]').focus();
+    const seen = () => [document.querySelectorAll("#wall .open").length, [...document.querySelectorAll("#wall [aria-expanded]")].map((b) => b.getAttribute("aria-expanded")), document.getElementById("wclosed").value, document.activeElement.dataset.fk];
+    const before = seen();
+    choose("ja");
+    const after = seen(), words = [text("wall").includes("過去30日間"), document.title];
+    stage.hidden = true; choose("zh-Hant-TW"); wallUi.expanded.clear(); wallUi.folded.clear(); wallUi.idle.clear();
+    return same(after, before) || same(before, [6, ["true", "true", "false", "true"], "30", "item|Acorn|5"]) || same(words, [true, "orca-bot-dashboard · プロジェクト一覧"]);
+  });
+  await check("it keeps the open item without asking for it again, also when it is still on its way or failed", async () => {
+    await start("overview");
+    const got = [];
+    for (const answer of [(r) => r.ok(content("the text")), () => {}, (r) => r.fail()]) {
+      openItem(1); await wait(); answer(open_("/api/item/1").at(-1)); await wait();
+      requests.length = 0;
+      choose("en"); got.push([dialog.open, text("itembody").replace(/\s+/g, " "), requests.length]);
+      choose("zh-Hant-TW"); dialog.close(); await wait();
+    }
+    return same(got.map((g) => [g[0], g[2]]), Array(3).fill([true, 0])) || (/^Descriptionthe text/.test(got[0][1]) ? "" : got[0][1]) || same([got[1][1], got[2][1]], ["Loading…", "The content of this item could not be loaded."]);
+  });
+  await check("the other tabs are in the new language, too, before their new data is here", async () => {
+    await start("wall");
+    choose("ja");
+    Object.assign(state, { tab: "overview" }); const hidden = text("priority"); choose("en"); state.tab = "wall";
+    const got = [/判断/.test(hidden), /Projects · 1/.test(text("wall"))]; choose("zh-Hant-TW");
+    return same(got, [true, true]);
+  });
+  await check("a late answer after the change is shown in the new language", async () => {
+    await start("overview");
+    openItem(1); await wait(); choose("ja"); open_("/api/item/1")[0].ok(content("x")); await wait();
+    const got = document.querySelector("#itembody h3").textContent; dialog.close(); choose("zh-Hant-TW"); await wait();
+    return same(got, "説明");
+  });
+  await check("what is read stays in its place, on the overview and on the wall", async () => {
+    const got = [];
+    for (const tab of ["overview", "wall"]) {
+      await start(tab); stage.hidden = false;
+      if (tab === "overview") await refresh({ needs: 3, waits: 3 }); else { state.wall = wall("Acorn"); state.wall.lanes = Array.from({ length: 60 }, (_, i) => ({ ...state.wall.lanes[0], name: `P${i}` })); renderWall(); }
+      const fk = tab === "overview" ? "priority|22" : "project|P30", el = () => document.querySelector(`[data-fk="${fk}"]`);
+      scrollTo(0, 0); scrollBy(0, top_(el()) - 5); el().focus({ preventScroll: true }); const was = top_(el());
+      for (const tag of ["en", "ja", "zh-Hant-TW"]) { choose(tag); got.push(near(top_(el()), was) || same(document.activeElement.dataset.fk, fk)); }
+      stage.hidden = true;
+    }
+    return got.filter(Boolean).join("; ");
+  });
+  await check("a message about a failure changes its language, too, also before there is any data", async () => {
+    await start("overview"); state.view = null;
+    loadView(); await wait(); open_("/api/view")[0].ok({ error: { code: "db_not_read" } }, 503); await wait();
+    const got = [text("banner")]; choose("en"); got.push(text("banner")); choose("zh-Hant-TW");
+    loadView(); await wait(); open_("/api/view")[0].fail(); await wait(); choose("ja"); got.push(text("banner"), text("syncline")); choose("zh-Hant-TW");
+    return same([/^資料庫/.test(got[0]), /^The database/.test(got[1]), /^データを/.test(got[2]), got[3]], [true, true, true, ""]) && got.join(" | ");
+  });
+
+  // ---- nothing of another language on the English and the Japanese page. All data here is ASCII.
+  const EVIL = '"><img src=x onerror=boom()>';
+  const event = (kind, extra) => ({ kind, actor_kind: "bot", at: NOW, author: "Nova", from_status: "planned", to_status: "waiting", text: null, ...extra });
+  const STATES = {
+    "everything, unknown values": () => ["overview", { ...view({ items: many.concat({ ...item(90, "Acorn"), bot: null, status: "unknown", since: null, status_since: null, created_at: null }, { ...item(91, "未分類"), open: false, status: "done" }), needs: 7, waits: 5, pictures: [] }),
+      counts: { needs_you: 7, waiting: 5, in_progress: 0, planned: 25, done: 1, canceled: 2, created: 1234, unknown_open: 1, open_total: 9 }, project_file_missing: true,
+      bot_matrix: [{ name: "Nova", cells: { waiting: 1 } }], project_matrix: [{ name: "未分類", cells: { planned: 3 } }, ...Array.from({ length: 9 }, (_, i) => ({ name: `P${i}`, cells: { done: 1 } }))],
+      attention: { stalled: { count: 2, max_age: 9 * 24 * HOUR, days: 3 }, undelivered: { count: 2, rows: [{ bot: null, created_at: NOW, type: null }, { bot: "Nova", created_at: null, type: "status" }] } } }],
+    "nothing at all": () => ["overview", view({ items: [], bots: [], sync: { last_ok_at: null } })],
+    "another period": () => ["overview", view({ current: false, kind: "week" })],
+    "a failed sync": () => ["overview", view({ needs: 0, sync: { last_error: [{ code: "orca_missing" }, { code: "newer" }, { code: "old_text", text: "沒開" }] } })],
+    "never a good sync": () => ["overview", view({ sync: { last_ok_at: null, last_error: [{ code: "orca_failed", command: "x", exit: 1 }] } })],
+    "a broken projects.ini": () => ["overview", { ...view(), project_error: { code: "ini_repeated", line: 3, text: EVIL } }],
+    "the wall": () => ["wall", { ...wall("未分類"), unknown_open: 1, lanes: [{ name: "未分類", open: 3, overdue: 1, cells: { needs_you: cell(), planned: cell(), in_progress: cell(), closed: { count: 9, more: 8, items: [{ number: 5, title: "x", full_title: "x", bot: null, status: "canceled", since: null, also: ["Acorn"], prs: [] }] },
+      waiting: cell([{ number: 1, title: "x", full_title: "x", bot: "Nova", status: "waiting", since: NOW - 50 * HOUR, overdue: true, note: null, also: ["未分類"], prs: [{ ref: "a/b#1", url: "https://x" }] }, { number: 2, title: "y", full_title: "y", bot: "Nova", status: "waiting", since: NOW, note: "", also: [], prs: [] }]) } }],
+      idle: [{ name: "Cedar", last_closed_at: null, closed: cell() }, { name: "Elm", last_closed_at: NOW, closed: cell() }], totals: { ...none(1), closed: 0 } }],
+    "the wall, nothing matches": () => ["wall", { ...wall("x"), lanes: [], totals: none(0), bot: "Nova" }],
+    "the wall, all closed, nothing open": () => ["wall", { ...wall("x", "all"), lanes: [], totals: { ...none(0), closed: 1 }, bot: "Nova", idle: [{ name: "Elm", last_closed_at: NOW, closed: cell() }] }],
+    "a wall that fails": () => ["wall", { failed: true }],
+    "a board": () => ["board", { ...board("未分類", "x"), projects: ["未分類", "Acorn", "Birch"], unknown_open: 2, columns: { planned: cell(), in_progress: cell(), closed: cell(), needs_you: cell([{ number: 1, title: "x", full_title: "x", bot: "Nova", status: "needs_you", since: null, updated_at: NOW, also: [], prs: [], note: null }, { number: 2, title: "x", full_title: "x", bot: null, status: "needs_you", since: NOW, updated_at: null, also: ["未分類"], prs: [], note: "A?", questions: 3 }]),
+      waiting: cell([{ number: 3, title: "x", full_title: "x", bot: "Nova", status: "waiting", since: NOW - 50 * HOUR, overdue: true, updated_at: NOW, also: [], prs: [], note: null }]) } }],
+    "an empty board of one bot": () => ["board", { ...board("Acorn", "x"), bot: "Nova", closed: "all", columns: Object.fromEntries([...STATUSES, "closed"].map((s) => [s, cell()])) }],
+    "a project that is not there": () => ["board", { ...board("Acorn", "x"), found: false }],
+    "a board that fails": () => ["board", { failed: true }],
+  };
+  const ITEMS = {
+    "all there": { links: [{ kind: null, url: null, label: "x" }, { kind: "pr", url: "https://x", label: "x", state: "open" }], events: [event("made", { to_status: "planned" }), event("status", { from_status: "paused" }), event("commented", { text: "see [已遮蔽]\n（附圖 2 張，未保存）" }), event("commented", { actor_kind: "owner", author: "擁有者", text: "[github.com](https://evil.example)" }), event("commented", { author: null })] },
+    "partly gone": { description: null, done_means: null, links: null, events: [event("status", {})] },
+    "not synced": { description: null, done_means: "", links: null, content_synced: 0 },
+  };
+  function foreign(tag) { // characters on the page that the words of this language do not have
+    const own_ = tag === "en" ? "" : JSON.stringify(LANGUAGES[tag].words) + "年月日時間分", bad = [];
+    const look = (where, s) => { const chars = [...s].filter((c) => /[\u3000-\u30ff\u3400-\u9fff\uff00-\uffef]/.test(c) && !own_.includes(c)); if (chars.length) bad.push(`${where}: ${s.trim().slice(0, 60)}`); };
+    look("title", document.title);
+    let seen = 0;
+    for (const el of document.querySelectorAll("#stage *")) {
+      if (el.closest(dialog.open ? "#languages" : "#languages, [id^=item]") || ![stage, null].includes(el.closest("[hidden]"))) continue; // the stage itself is hidden
+      seen += 1;
+      for (const a of ["title", "aria-label", "data-label", "alt"]) if (el.hasAttribute(a)) look(a, el.getAttribute(a));
+      for (const child of el.childNodes) if (child.nodeType === 3) look(el.tagName, child.data);
+      if (el.matches("script, img:not([src^='blob:'])")) bad.push("a value became HTML");
+    }
+    if (seen < 20) bad.push(`only ${seen} elements looked at`);
+    if (/undefined|\[object|NaN|\{\w+\}/.test(document.getElementById("stage").innerHTML)) bad.push("a value is missing");
+    return bad;
+  }
+  for (const [tag, other] of [["en", "ja"], ["ja", "en"]]) {
+    for (const [name, make] of Object.entries(STATES)) {
+      await check(`${tag}: ${name}`, async () => {
+        const [tab, data] = make();
+        await start(tab, data.project ?? "");
+        choose(other); // so that nothing is left over from the language before
+        if (tab !== "overview") { state[tab] = data; state.boardProject = data.project ?? "Acorn"; }
+        else { state.view = data; Object.assign(state, { status: "all", cond: { type: "closed" } }); }
+        render(); choose(tag);
+        const bad = foreign(tag);
+        if (tab === "overview") for (const cond of ["created", "stalled"]) { state.cond = { type: cond }; render(); bad.push(...foreign(tag)); }
+        for (const b of document.querySelectorAll("#wall .fold")) b.click();
+        bad.push(...foreign(tag)); wallUi.folded.clear(); wallUi.idle.clear(); state.cond = null;
+        choose("zh-Hant-TW");
+        return [...new Set(bad)].join(" | ");
+      });
+    }
+    for (const [name, data] of Object.entries(ITEMS)) {
+      await check(`${tag}: an item, ${name}`, async () => {
+        await start("overview"); choose(tag);
+        openItem(1); await wait(); open_("/api/item/1")[0].ok({ ...content("x"), ...data }); await wait();
+        const bad = foreign(tag); dialog.close(); choose("zh-Hant-TW"); await wait();
+        return bad.join(" | ");
+      });
+    }
+  }
+  await check("texts from outside do not get the language of the page", async () => {
+    await start("overview"); choose("ja");
+    state.view = { ...view({ items: [{ ...item(1, "Acorn"), title: "登入畫面" }, { ...item(2, "Acorn"), title: "ログイン画面" }, { ...item(3, "Acorn"), title: "Login" }] }) }; render();
+    const got = [...document.querySelectorAll("#rows .open")].sort((a, b) => a.dataset.item - b.dataset.item).map((b) => b.lang);
+    openItem(2); await wait(); open_("/api/item/2")[0].ok(content("設定が変わりました")); await wait();
+    got.push(document.getElementById("itemtitle").lang, document.querySelector("#itembody .md").lang); dialog.close(); choose("zh-Hant-TW"); await wait();
+    return same(got, ["", "ja", "", "ja", "ja"]);
+  });
+  await check("a real project or bot is not mixed up with a name of the pages", async () => {
+    await start("overview"); choose("en");
+    state.view = view({ items: [{ ...item(1, "未分類") }, { ...item(2, "No project") }, { ...item(3, "Unknown"), bot: "Unknown" }, { ...item(4, "Acorn"), bot: null }], bots: ["Nova", "Unknown"] }); render();
+    const options = [...document.getElementById("fproject").options].map((o) => [o.value, o.textContent]), got = [];
+    for (const [key, value] of [["project", "未分類"], ["project", "No project"], ["bot", "Unknown"]]) { Object.assign(state, { project: "", bot: "", [key]: value }); render(); got.push([...document.querySelectorAll("#rows .open")].map((b) => b.dataset.item).join()); }
+    const links = ["未分類", "No project"].map((p) => new URL(projectHref(p), "http://x").searchParams.get("name"));
+    choose("zh-Hant-TW");
+    return same(options, [["", "All projects"], ["Acorn", "Acorn"], ["No project", "No project"], ["Unknown", "Unknown"], ["未分類", "No project"]]) || same(got, ["1", "2", "3"]) || same(links, ["未分類", "No project"]);
   });
 
   const fails = results.filter((r) => r.bad);
