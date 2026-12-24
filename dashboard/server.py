@@ -14,6 +14,16 @@ from . import avatars, board, metrics, priority, projects, store, sync, wall
 HOST = "127.0.0.1"
 STATIC_DIR = os.path.realpath(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static"))
 SYNC_INTERVAL_S = 15 * 60
+SECURITY_HEADERS = (
+    ("X-Content-Type-Options", "nosniff"),
+    ("X-Frame-Options", "DENY"),
+    ("Referrer-Policy", "no-referrer"),  # an address can hold a project name
+    ("Cross-Origin-Resource-Policy", "same-origin"),
+    # Only the page's own files. Styles may stand in the HTML, for sizes and colours; pictures are
+    # blob: addresses that the page makes itself.
+    ("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+     "img-src data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"),
+)
 DB_UNREADABLE = "資料庫暫時讀不到，可能正被別的程式使用。頁面每分鐘會自動再試一次。"
 
 
@@ -68,14 +78,36 @@ def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH):
             host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
             return host in ("127.0.0.1", "localhost")
 
-        def _send(self, code, body, ctype="application/json; charset=utf-8", headers=()):
+        def _from_other_site(self):
+            """Whether the browser says that a page of another site sent this.
+
+            Following a link to the dashboard is fine: the page is the same for
+            every address, and it asks for the data itself.
+            """
+            origin, site = self.headers.get("Origin"), self.headers.get("Sec-Fetch-Site")
+            if site in (None, "none", "same-origin"):  # None: an older browser, or a program such as curl
+                return origin is not None and origin != "http://" + self.headers.get("Host", "")
+            link = (self.command, self.headers.get("Sec-Fetch-Mode"), self.headers.get("Sec-Fetch-Dest")) == \
+                ("GET", "navigate", "document")
+            return not link or urlparse(self.path).path.startswith("/api/")
+
+        def _refused(self):
+            if not self._host_ok():
+                self._send(403, {"error": "forbidden host"})
+            elif self._from_other_site():
+                self._send(403, {"error": "forbidden origin"})
+            else:
+                return False
+            return True
+
+        def _send(self, code, body, ctype="application/json; charset=utf-8"):
             if isinstance(body, (dict, list)):
                 body = json.dumps(body, ensure_ascii=False).encode()
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(body)))
-            for name, value in headers:
+            for name, value in SECURITY_HEADERS:
                 self.send_header(name, value)
             self.end_headers()
             self.wfile.write(body)
@@ -88,8 +120,8 @@ def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH):
                 self._send(503, {"error": DB_UNREADABLE})
 
         def _answer_get(self):
-            if not self._host_ok():
-                return self._send(403, {"error": "forbidden host"})
+            if self._refused():
+                return
             url = urlparse(self.path)
             if url.path == "/api/view":
                 kind, anchor, trend = _parse_query(url.query)
@@ -145,9 +177,7 @@ def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH):
                     conn.close()
                 if picture is None:
                     return self._send(404, {"error": "not found"})
-                return self._send(200, picture[1], picture[0], [
-                    ("X-Content-Type-Options", "nosniff"),
-                    ("Cross-Origin-Resource-Policy", "same-origin")])  # no other site can show or probe them
+                return self._send(200, picture[1], picture[0])
             if url.path == "/api/status":
                 return self._send(200, {"syncing": sync.is_syncing()})
             name = "index.html" if url.path in ("/", "/index.html", "/wall", "/project") else url.path.lstrip("/")
@@ -164,8 +194,8 @@ def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH):
             return self._send(200, body, ctype)
 
         def do_POST(self):
-            if not self._host_ok():
-                return self._send(403, {"error": "forbidden host"})
+            if self._refused():
+                return
             if urlparse(self.path).path == "/api/sync":
                 return self._send(202, {"state": start_background_sync()})
             return self._send(404, {"error": "not found"})

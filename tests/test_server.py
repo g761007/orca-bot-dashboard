@@ -1,4 +1,5 @@
 """The server that serve() starts, and what it answers when the database is in use elsewhere."""
+import http.client
 import json
 import os
 import socket
@@ -123,6 +124,93 @@ class DatabaseTest(unittest.TestCase):
         with mock.patch.object(server.Server, "serve_forever", lambda httpd: started.append(httpd)):
             server.serve(self.db, None, log=self.logged.append)
         self.assertEqual(len(started), 1)
+
+
+class OtherSiteTest(unittest.TestCase):
+    """Any page in the browser can send requests to 127.0.0.1. Only the dashboard's own may do something."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        db = os.path.join(cls.tmp.name, "t.sqlite3")
+        sync.run_sync(db, cli=FakeCli({}, {}, []), log=lambda *_: None)
+        cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(
+            db, lambda *_: None, projects_path=os.path.join(cls.tmp.name, "projects.ini")))
+        threading.Thread(target=cls.httpd.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+        cls.port = cls.httpd.server_address[1]
+        cls.own = "http://127.0.0.1:%d" % cls.port
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+        cls.tmp.cleanup()
+
+    def ask(self, method, path, site=None, mode=None, dest=None, origin=None, host=None):
+        headers = {"Sec-Fetch-Site": site, "Sec-Fetch-Mode": mode, "Sec-Fetch-Dest": dest, "Origin": origin, "Host": host}
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            with mock.patch.object(sync, "run_sync", lambda *a, **k: self.synced.append(1)):
+                conn.request(method, path, headers={k: v for k, v in headers.items() if v})
+                res = conn.getresponse()
+                res.read()
+            return res.status, res.headers
+        finally:
+            conn.close()
+
+    def setUp(self):
+        self.synced = []
+
+    def test_what_the_owner_does_keeps_working(self):
+        for name, args in {
+            "typed address or bookmark": ("GET", "/project?name=x", "none", "navigate", "document"),
+            "link on another site or in another program": ("GET", "/wall", "cross-site", "navigate", "document"),
+            "link on another local page": ("GET", "/", "same-site", "navigate", "document"),
+            "link on the page itself": ("GET", "/wall", "same-origin", "navigate", "document"),
+            "script of the page": ("GET", "/static/app.js", "same-origin", "no-cors", "script"),
+            "data for the page": ("GET", "/api/view", "same-origin", "cors", "empty"),
+            "data typed as an address": ("GET", "/api/view", "none", "navigate", "document"),
+            "curl": ("GET", "/api/view"),
+        }.items():
+            with self.subTest(name):
+                self.assertEqual(self.ask(*args)[0], 200)
+        self.assertEqual(self.ask("POST", "/api/sync", "same-origin", "cors", "empty", self.own)[0], 202)
+        self.assertEqual(self.ask("POST", "/api/sync")[0], 202)  # curl, or a browser that sends neither header
+        self.assertEqual(len(self.synced), 2)
+
+    def test_other_sites_get_nothing_and_start_nothing(self):
+        evil = "http://evil.example"
+        for name, args in {
+            "form that fills the window": ("POST", "/api/sync", "cross-site", "navigate", "document", evil),
+            "form in a frame": ("POST", "/api/sync", "cross-site", "navigate", "iframe", evil),
+            "fetch": ("POST", "/api/sync", "cross-site", "no-cors", "empty", evil),
+            "fetch from another local server": ("POST", "/api/sync", "same-site", "no-cors", "empty", "http://127.0.0.1:1"),
+            "older browser, only Origin": ("POST", "/api/sync", None, None, None, evil),
+            "Origin of a file or a sandbox": ("POST", "/api/sync", None, None, None, "null"),
+            "timing a project name": ("GET", "/api/board?name=x", "cross-site", "no-cors", "empty"),
+            "data in a new window": ("GET", "/api/board?name=x", "cross-site", "navigate", "document"),
+            "image": ("GET", "/api/avatar?name=Nova", "cross-site", "no-cors", "image"),
+            "script": ("GET", "/static/app.js", "cross-site", "no-cors", "script"),
+            "frame": ("GET", "/wall", "cross-site", "navigate", "iframe"),
+            "object": ("GET", "/wall", "cross-site", "navigate", "object"),
+            "other name for this computer": ("GET", "/", "none", "navigate", "document", None, "evil.example"),
+        }.items():
+            with self.subTest(name):
+                self.assertEqual(self.ask(*args)[0], 403)
+        self.assertEqual(self.synced, [])
+        # Newer versions of Python already drop the second slash; the address means nothing then.
+        self.assertIn(self.ask("GET", "//x/api/board?name=x", "cross-site", "navigate", "document")[0], (403, 404))
+
+    def test_every_answer_carries_the_security_headers(self):
+        for path in ("/", "/static/app.js", "/api/view", "/api/item/1", "/nothing"):
+            headers = self.ask("GET", path)[1]
+            self.assertEqual({n: headers[n] for n in ("X-Content-Type-Options", "X-Frame-Options", "Referrer-Policy",
+                                                      "Cross-Origin-Resource-Policy")},
+                             {"X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
+                              "Cross-Origin-Resource-Policy": "same-origin"}, path)
+            csp = dict(p.split(" ", 1) for p in headers["Content-Security-Policy"].split("; "))
+            self.assertEqual((csp["default-src"], csp["script-src"], csp["connect-src"], csp["frame-ancestors"], csp["form-action"]),
+                             ("'none'", "'self'", "'self'", "'none'", "'none'"), path)
 
 
 if __name__ == "__main__":
