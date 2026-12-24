@@ -105,11 +105,14 @@ function fillSelect(id, options, value) {
 const firstSync = () => !!state.view && !state.view.sync.last_ok_at && !state.view.items.length;
 
 // ---------------------------------------------------------------- data
+let viewRequests = 0;
 async function loadView() {
+  const mine = ++viewRequests;
   const q = new URLSearchParams({ period: state.kind, trend: state.trend });
   if (state.anchor) q.set("anchor", state.anchor);
   const [res] = await Promise.all([fetch(`/api/view?${q}`), state.tab === "wall" ? fetchWall() : state.tab === "board" ? fetchBoard() : null]);
   const view = await res.json();
+  if (mine !== viewRequests) return; // a newer choice is on its way; this answer is late
   if (!view.week) throw new Error("an older server"); // the pages are new, the service was not restarted
   state.view = view;
   state.anchor = state.view.period.anchor;
