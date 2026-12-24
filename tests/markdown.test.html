@@ -126,7 +126,27 @@ const hostile = [
 hostile.forEach((src, k) => inert(`inert #${k}`, src));
 check("entities are not decoded", () => html("&lt;b&gt;") === "<p>&amp;lt;b&amp;gt;</p>");
 check("non-string input is coerced to text", () => html(12) === "<p>12</p>");
-check("large input renders quickly", () => { const t = performance.now(); renderMarkdown("*a ".repeat(4000) + "\n" + "`x ".repeat(4000)); return performance.now() - t < 1000; });
+for (const [name, src] of [["stars and backticks", "*a ".repeat(4000) + "\n" + "`x ".repeat(4000)], ["one star each", "*a ".repeat(30000)],
+  ["one underscore each", "_a ".repeat(30000)], ["pairs without an end", "**a __b ".repeat(12000)], ["open brackets", "[a".repeat(30000)]]) {
+  check(`large input renders quickly: ${name}`, () => { const t = performance.now(); renderMarkdown(src); const ms = performance.now() - t; if (ms > 400) throw new Error(`${Math.round(ms)} ms`); return true; });
+}
+eq("an opener without an end does not hide a later pair", "*a **b** _c __d__ *e", "<p>*a <strong>b</strong> _c <strong>d</strong> *e</p>");
+
+// ---- a link whose text looks like another address says where it really goes
+const A = 'target="_blank" rel="noopener noreferrer"';
+for (const [text, url, host] of [["github.com/acme/app", "https://evil.example/x", "evil.example"], ["https://github.com/acme/app", "http://evil.example:8080/", "evil.example:8080"],
+  ["www.example.com", "https://example.net/", "example.net"], ["**docs.example.org**", "https://evil.example/", "evil.example"],
+  ["github.com", "https://github.com.evil.example/", "github.com.evil.example"], ["https://github.com", "https://github.com@evil.example/", "evil.example"]]) {
+  check(`text ${text} for ${url}`, () => {
+    const p = renderMarkdown(`see [${text}](${url}) now`).firstChild, a = p.querySelector("a");
+    if (p.textContent !== `see ${text.replace(/\*/g, "")}（${host}） now`) throw new Error(p.textContent);
+    return a.getAttribute("href") === url && !a.textContent.includes("（") && p.querySelectorAll("a").length === 1;
+  });
+}
+for (const [text, url] of [["github.com/acme/app", "https://github.com/acme/app/pull/5"], ["GitHub.com", "https://www.github.com/"], ["README.md", "https://github.com/acme/app"], ["src/app.js", "https://github.com/acme/app"],
+  ["v1.2.3", "https://github.com/acme/app"], ["Node.js 說明", "https://example.com/"], ["PR #5", "https://github.com/acme/app/pull/5"], ["config.py/README", "https://example.com/"]]) {
+  eq(`plain text ${text}`, `[${text}](${url})`, `<p><a href="${url}" ${A}>${text}</a></p>`);
+}
 
 setTimeout(() => {
   check("no payload executed", () => window.__pwned === 0);

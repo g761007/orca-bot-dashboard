@@ -18,6 +18,7 @@ const MD_FENCE = /^([ \t]*)(`{3,})[^`]*$/;
 const MD_HEADING = /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
 const MD_LIST = /^([ \t]*)([-*+]|\d{1,9}[.)])[ \t]+(.*)$/;
 const MD_TABLE_SEP = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
+const MD_ADDRESS = /^(?:https?:\/\/|www\.)\S+$|^[\w-]+(?:\.[\w-]+)*\.(?:com|net|org|io|dev|app|ai|co|gov|edu|tw)(?:[:/?#]\S*)?$/i;
 const MD_PUNCT = /[!-/:-@[-`{-~]/;
 const MD_WORD = /[\p{L}\p{N}]/u;
 
@@ -35,11 +36,18 @@ function mdLink(url, label) {
   return a;
 }
 
-// Plain text: bare http(s) URLs become links, "\n" becomes <br>.
-function mdText(out, s) {
+// Where a link really goes, when its text looks like an address of another site; else "".
+function mdOtherHost(text, url) {
+  const host = (u) => { try { return new URL(u).host.replace(/^www\./, ""); } catch (e) { return ""; } };
+  const real = host(url);
+  return text.split(/\s+/).some((w) => MD_ADDRESS.test(w) && host(/^https?:/i.test(w) ? w : `https://${w}`) !== real) ? real : "";
+}
+
+// Plain text: bare http(s) URLs become links (not inside the text of a link), "\n" becomes <br>.
+function mdText(out, s, noLinks) {
   let last = 0;
   const lines = (t) => t.split("\n").forEach((l, i) => { if (i) out.push(document.createElement("br")); if (l) out.push(document.createTextNode(l)); });
-  for (const m of s.matchAll(MD_BARE_URL)) {
+  for (const m of noLinks ? [] : s.matchAll(MD_BARE_URL)) {
     const url = m[0].endsWith(")") && !m[0].includes("(") ? m[0].slice(0, -1) : m[0]; // "(see https://x)"
     lines(s.slice(last, m.index));
     out.push(mdLink(url, [document.createTextNode(url)]));
@@ -62,9 +70,9 @@ function mdCloser(s, i, d) {
 
 // Inline Markdown -> array of nodes. noLinks is set inside link labels.
 function mdInline(s, noLinks) {
-  const out = [];
+  const out = [], unclosed = new Set(); // delimiters that have no end in the rest of s
   let buf = "";
-  const flush = () => { if (buf) mdText(out, buf); buf = ""; };
+  const flush = () => { if (buf) mdText(out, buf, noLinks); buf = ""; };
   let i = 0;
   while (i < s.length) {
     const ch = s[i];
@@ -88,7 +96,9 @@ function mdInline(s, noLinks) {
       const m = /^\[([^\[\]\n]+)\]\((https?:\/\/[^\s()<>"']+(?:\([^\s()<>"']*\)[^\s()<>"']*)*)\)/i.exec(s.slice(i));
       if (m && MD_SAFE_URL.test(m[2])) {
         flush();
-        out.push(mdLink(m[2], mdInline(m[1], true)));
+        const link = mdLink(m[2], mdInline(m[1], true)), other = mdOtherHost(link.textContent, m[2]);
+        out.push(link);
+        if (other) out.push(document.createTextNode(`（${other}）`));
         i += m[0].length; continue;
       }
     }
@@ -96,7 +106,7 @@ function mdInline(s, noLinks) {
       const d = s[i + 1] === ch ? ch + ch : ch;
       const next = s[i + d.length];
       const prevWord = i > 0 && MD_WORD.test(s[i - 1]);
-      if (next && !/\s/.test(next) && !(ch === "_" && prevWord) && s[i + d.length] !== ch) {
+      if (!unclosed.has(d) && next && !/\s/.test(next) && !(ch === "_" && prevWord) && s[i + d.length] !== ch) {
         const j = mdCloser(s, i, d);
         if (j !== -1) {
           flush();
@@ -105,6 +115,7 @@ function mdInline(s, noLinks) {
           out.push(el);
           i = j + d.length; continue;
         }
+        unclosed.add(d);
       }
       buf += d; i += d.length; continue;
     }
