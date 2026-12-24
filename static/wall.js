@@ -39,7 +39,7 @@ function showPane() {
   const title = { overview: "團隊工作總覽", wall: "專案牆", board: state.boardProject || "專案" }[state.tab];
   $("pagetitle").textContent = title;
   $("pagetitle").removeAttribute("title");
-  document.title = `Orca · ${title}`;
+  document.title = `orca-bot-dashboard · ${title}`;
 }
 
 // Shows what the address says, after a click on a data-nav link or back/forward.
