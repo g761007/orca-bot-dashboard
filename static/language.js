@@ -100,7 +100,7 @@ function calendarWeek(first, last) {
 const textLanguage = (text) => (/[ぁ-ゖァ-ヺｦ-ﾝ]/.test(text) ? "ja" : "");
 
 // What sync.py and privacy.py wrote into such a text in place of something else.
-const ownText = (text) => String(text).replaceAll("[已遮蔽]", () => t("item.masked"))
+const ownText = (text) => String(text ?? "").replaceAll("[已遮蔽]", () => t("item.masked"))
   .replace(/^（附圖 (\d+) 張，未保存）$(?![^])/m, (_, n) => t("item.images", { n: +n })); // always the last line
 const own = (text) => `<span lang="${textLanguage(text)}">${esc(ownText(text))}</span>`;
 

@@ -122,6 +122,9 @@ check("what the program put into a text is translated, the rest is not", () =>
   same(inAll(() => ownText("看 [已遮蔽] 和 [已遮蔽]\n（附圖 1 張，未保存）\n好\n（附圖 2 張，未保存）")), {
     "zh-Hant-TW": "看 [已遮蔽] 和 [已遮蔽]\n（附圖 1 張，未保存）\n好\n（附圖 2 張，未保存）",
     en: "看 [masked] 和 [masked]\n（附圖 1 張，未保存）\n好\n(2 images, not stored)", ja: "看 [マスク済み] 和 [マスク済み]\n（附圖 1 張，未保存）\n好\n（画像2枚、保存していません）" }));
+check("a text that is not there is empty, not a word", () =>
+  same(inAll(() => [null, undefined, "", "null", 0].map(ownText).concat(own(null), own(undefined))), Object.fromEntries(Object.values(ALL).map((tag) =>
+    [tag, ["", "", "", "null", "0", '<span lang=""></span>', '<span lang=""></span>']]))));
 check("the group without a project has a name in every language; a real project keeps its own", () =>
   same(inAll(() => ["未分類", "No project", "プロジェクトなし", "Acorn"].map(projectName)), {
     "zh-Hant-TW": ["未分類", "No project", "プロジェクトなし", "Acorn"], en: ["No project", "No project", "プロジェクトなし", "Acorn"], ja: ["未分類", "No project", "プロジェクトなし", "Acorn"] }));
