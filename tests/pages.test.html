@@ -205,6 +205,20 @@ async function start(tab, project = "") {
     third.ok(wall("new")); await wait(); second.ok(wall("30 days", "30")); first.fail(); await wait();
     return state.wall.failed ? "shows the failure" : same(state.wall.lanes[0].name, "new") || (/讀不到/.test(text("wall")) ? "the page shows a failure" : "");
   });
+  await check("the old address /wall becomes /board, with its query and its open item, and nothing else changes", () => {
+    const at = "http://127.0.0.1:8770";
+    return same(["/wall", "/wall?x=1#item-5", "/wall#item-5", "/board?x=/wall", "/walls", "/x/wall", "/project?name=wall", "/#item-5"].map((a) => currentAddress(at + a).replace(at, "")),
+      ["/board", "/board?x=1#item-5", "/board#item-5", "/board?x=/wall", "/walls", "/x/wall", "/project?name=wall", "/#item-5"]);
+  });
+  await check("a link to the old address opens the new one and is one step in the history", async () => {
+    await start("overview");
+    const steps = [], real = [history.pushState, history.replaceState], link = document.createElement("a");
+    history.pushState = (...step) => steps.push(["push", step[2]]); history.replaceState = (...step) => steps.push(["replace", step[2]]);
+    link.href = "http://127.0.0.1:8770/wall?x=1#item-5"; link.dataset.nav = ""; byId("stage").append(link);
+    link.click(); await wait(); link.remove();
+    [history.pushState, history.replaceState] = real;
+    return same(steps, [["push", "http://127.0.0.1:8770/board?x=1#item-5"]]);
+  });
   await check("board: a late answer to the same question does not replace the newer one", async () => {
     await start("board", "Acorn");
     fetchBoard(); await wait(); fetchBoard(); await wait();

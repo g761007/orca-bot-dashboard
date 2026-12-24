@@ -4,10 +4,11 @@ import mimetypes
 import os
 import socket
 import sqlite3
+import string
 import threading
 from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 from . import avatars, board, metrics, priority, projects, store, sync, wall
 from .messages import Problem
@@ -103,14 +104,14 @@ def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH):
         def _fail(self, status, code):
             self._send(status, {"error": Problem(code).data()})
 
-        def _send(self, code, body, ctype="application/json; charset=utf-8"):
+        def _send(self, code, body, ctype="application/json; charset=utf-8", headers=()):
             if isinstance(body, (dict, list)):
                 body = json.dumps(body, ensure_ascii=False).encode()
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(body)))
-            for name, value in SECURITY_HEADERS:
+            for name, value in (*SECURITY_HEADERS, *headers):
                 self.send_header(name, value)
             self.end_headers()
             self.wfile.write(body)
@@ -126,6 +127,13 @@ def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH):
             if self._refused():
                 return
             url = urlparse(self.path)
+            # /board is the page of all projects. In the code and the API that page is the wall (/api/wall),
+            # and a board (/api/board) is one project, whose page is /project.
+            if url.path in ("/wall", "/wall/", "/board/"):  # /wall was the address before
+                # For now only (302): a browser keeps a 301 for good, also after a return to an older version.
+                # The query goes along as it came, but never as anything else than printable ASCII.
+                query = quote(url.query, safe=string.punctuation, encoding="latin-1")
+                return self._send(302, b"", "text/plain; charset=utf-8", [("Location", "/board" + (query and "?" + query))])
             if url.path == "/api/view":
                 kind, anchor, trend = _parse_query(url.query)
                 project_map, project_error = _load_project_map(projects_path)
@@ -183,7 +191,7 @@ def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH):
                 return self._send(200, picture[1], picture[0])
             if url.path == "/api/status":
                 return self._send(200, {"syncing": sync.is_syncing()})
-            name = "index.html" if url.path in ("/", "/index.html", "/wall", "/project") else url.path.lstrip("/")
+            name = "index.html" if url.path in ("/", "/index.html", "/board", "/project") else url.path.lstrip("/")
             if name.startswith("static/"):
                 name = name[len("static/"):]
             path = os.path.realpath(os.path.join(STATIC_DIR, name))

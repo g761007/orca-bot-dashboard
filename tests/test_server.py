@@ -172,9 +172,9 @@ class OtherSiteTest(unittest.TestCase):
     def test_what_the_owner_does_keeps_working(self):
         for name, args in {
             "typed address or bookmark": ("GET", "/project?name=x", "none", "navigate", "document"),
-            "link on another site or in another program": ("GET", "/wall", "cross-site", "navigate", "document"),
+            "link on another site or in another program": ("GET", "/board", "cross-site", "navigate", "document"),
             "link on another local page": ("GET", "/", "same-site", "navigate", "document"),
-            "link on the page itself": ("GET", "/wall", "same-origin", "navigate", "document"),
+            "link on the page itself": ("GET", "/board", "same-origin", "navigate", "document"),
             "script of the page": ("GET", "/static/app.js", "same-origin", "no-cors", "script"),
             "data for the page": ("GET", "/api/view", "same-origin", "cors", "empty"),
             "data typed as an address": ("GET", "/api/view", "none", "navigate", "document"),
@@ -199,18 +199,23 @@ class OtherSiteTest(unittest.TestCase):
             "data in a new window": ("GET", "/api/board?name=x", "cross-site", "navigate", "document"),
             "image": ("GET", "/api/avatar?name=Nova", "cross-site", "no-cors", "image"),
             "script": ("GET", "/static/app.js", "cross-site", "no-cors", "script"),
-            "frame": ("GET", "/wall", "cross-site", "navigate", "iframe"),
-            "object": ("GET", "/wall", "cross-site", "navigate", "object"),
+            "frame": ("GET", "/board", "cross-site", "navigate", "iframe"),
+            "object": ("GET", "/board", "cross-site", "navigate", "object"),
+            "frame with the old address": ("GET", "/wall", "cross-site", "navigate", "iframe"),
+            "object with the old address": ("GET", "/wall", "cross-site", "navigate", "object"),
+            "picture with the old address": ("GET", "/wall", "cross-site", "no-cors", "image"),
+            "old address under another name for this computer": ("GET", "/wall", "none", "navigate", "document", None, "evil.example"),
             "other name for this computer": ("GET", "/", "none", "navigate", "document", None, "evil.example"),
         }.items():
             with self.subTest(name):
-                self.assertEqual(self.ask(*args)[0], 403)
+                status, headers = self.ask(*args)
+                self.assertEqual((status, headers["Location"]), (403, None))
         self.assertEqual(self.synced, [])
         # Newer versions of Python already drop the second slash; the address means nothing then.
         self.assertIn(self.ask("GET", "//x/api/board?name=x", "cross-site", "navigate", "document")[0], (403, 404))
 
     def test_every_answer_carries_the_security_headers(self):
-        for path in ("/", "/static/app.js", "/api/view", "/api/item/1", "/nothing"):
+        for path in ("/", "/static/app.js", "/api/view", "/api/item/1", "/nothing", "/wall"):
             headers = self.ask("GET", path)[1]
             self.assertEqual({n: headers[n] for n in ("X-Content-Type-Options", "X-Frame-Options", "Referrer-Policy",
                                                       "Cross-Origin-Resource-Policy")},
@@ -219,6 +224,54 @@ class OtherSiteTest(unittest.TestCase):
             csp = dict(p.split(" ", 1) for p in headers["Content-Security-Policy"].split("; "))
             self.assertEqual((csp["default-src"], csp["script-src"], csp["connect-src"], csp["frame-ancestors"], csp["form-action"]),
                              ("'none'", "'self'", "'self'", "'none'", "'none'"), path)
+
+    def test_the_old_address_leads_to_the_new_one(self):
+        for path, location in {
+            "/wall": "/board", "/wall/": "/board", "/board/": "/board", "/wall?": "/board",
+            "/wall?closed=30&bot=a%20b%2Fc+d": "/board?closed=30&bot=a%20b%2Fc+d", "/board/?x=1": "/board?x=1",
+        }.items():
+            status, headers = self.ask("GET", path, "none", "navigate", "document")
+            self.assertEqual((status, headers["Location"]), (302, location), path)
+            # Nothing may remember it, or an older version could not show its page again.
+            self.assertEqual((headers["Cache-Control"], headers["Expires"], headers["Content-Length"]), ("no-store", None, "0"), path)
+            self.assertEqual(self.ask("GET", location, "none", "navigate", "document")[0], 200)  # no loop
+        # A link on another site may lead there, as to every page.
+        self.assertEqual(self.ask("GET", "/wall", "cross-site", "navigate", "document")[0], 302)
+        self.assertEqual(self.ask("POST", "/wall")[0], 404)
+
+    def raw(self, target):
+        """The status and the header lines for an address that no browser and no library would send."""
+        with socket.create_connection(("127.0.0.1", self.port), timeout=5) as s:
+            s.sendall(b"GET " + target + b" HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+            answer = b"".join(iter(lambda: s.recv(65536), b""))
+        if not answer.startswith(b"HTTP/"):
+            return None, []  # half a line is HTTP 0.9 to the server, which has no headers
+        first, *lines = answer.split(b"\r\n\r\n")[0].split(b"\r\n")
+        return int(first.split()[1]), lines
+
+    def test_the_old_address_leads_nowhere_else(self):
+        names = [line.split(b":")[0] for line in self.raw(b"/wall")[1]]
+        for target, query in {
+            b"/wall?//evil.example": b"?//evil.example",
+            b"/wall?http://evil.example/": b"?http://evil.example/",
+            b"/wall?next=http://evil.example/&x=1": b"?next=http://evil.example/&x=1",
+            b"/wall?\\\\evil.example": b"?\\\\evil.example",
+            b"/wall?x=%0d%0aSet-Cookie:%20a=b": b"?x=%0d%0aSet-Cookie:%20a=b",
+            b"/wall?x=\x01\x7f\xe5\x9c\xa8": b"?x=%01%7F%E5%9C%A8",
+            b"/wall?" + b"a" * 65000: b"?" + b"a" * 65000,
+            b"http://evil.example/wall": b"",  # as a proxy is asked
+        }.items():
+            status, lines = self.raw(target)
+            self.assertEqual((status, [l for l in lines if l.startswith(b"Location")]), (302, [b"Location: /board" + query]), target[:60])
+            self.assertEqual([line.split(b":")[0] for line in lines], names, target[:60])
+        for target in (b"//evil.example", b"/wall//evil.example", b"/wall/..//evil.example", b"/wall\\evil.example", b"/\\evil.example/wall",
+                       b"/wall%0d%0aX-Evil:1", b"/wall?x=\rX-Evil:1", b"/wall?x=\nX-Evil:1", b"/wall%2f%2fevil.example", b"/WALL"):
+            status, lines = self.raw(target)
+            self.assertIn(status, (400, 404, None), target)
+            self.assertEqual([l for l in lines if l.startswith((b"Location", b"X-Evil"))], [], target)
+        # Older versions of Python take the first part for a host and leave it out; newer ones drop the second slash.
+        status, lines = self.raw(b"//evil.example/wall")
+        self.assertIn((status, [l for l in lines if l.startswith(b"Location")]), [(404, []), (302, [b"Location: /board"])])
 
 
 if __name__ == "__main__":

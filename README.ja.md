@@ -81,7 +81,7 @@ make start
 - 「不明」は、データが足りず判断できないという意味です。推測はしません。
 - 項目（item）のない作業は数えません。
 
-### プロジェクトボード、`/wall`
+### プロジェクトボード、`/board`
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/ja/wall-dark.png">

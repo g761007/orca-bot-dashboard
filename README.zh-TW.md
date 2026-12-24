@@ -79,7 +79,7 @@ make start
 - 「未知」表示資料不足以判斷，不會推算。
 - 沒有建立項目的工作不計入。
 
-### 專案看板，`/wall`
+### 專案看板，`/board`
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/zh-TW/wall-dark.png">

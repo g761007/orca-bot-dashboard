@@ -79,7 +79,7 @@ An item is **Planned**, **In progress**, **Waiting**, **Needs you**, **Done** or
 - "Unknown" means the data is not enough to tell. Nothing is estimated.
 - Work without an item is not counted.
 
-### Project board, `/wall`
+### Project board, `/board`
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/en/wall-dark.png">
