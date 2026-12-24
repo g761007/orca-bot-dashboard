@@ -56,7 +56,7 @@ class EnteredTest(unittest.TestCase):
                 moved(day(22), "waiting", "waiting", note="newer")],    # a new note, not an entry
             2: [made(START), moved(day(20, 0), "planned", "waiting"), moved(day(24), "in_progress", "waiting")]})
         week = week_charts(d, NOW)
-        self.assertEqual(week["days"], ["12/18", "12/19", "12/20", "12/21", "12/22", "12/23", "12/24"])
+        self.assertEqual(week["days"], ["2026-12-%d" % d for d in range(18, 25)])
         self.assertEqual(week["entered"]["waiting"], [0, 0, 2, 0, 0, 0, 1])
         self.assertEqual(week["entered"]["in_progress"], [0, 0, 1, 0, 0, 0, 0])
 
@@ -75,7 +75,7 @@ class EnteredTest(unittest.TestCase):
         d = data([item(1, "done", 1760000000000, closed=late), item(2, "done", 1760000000000, closed=next_day)],
                  ok_at=next_day + 3600000)
         week = week_charts(d, next_day + 3600000)
-        self.assertEqual((week["days"][-2:], week["entered"]["closed"][-2:]), (["11/2", "11/3"], [1, 1]))
+        self.assertEqual((week["days"][-2:], week["entered"]["closed"][-2:]), (["2025-11-02", "2025-11-03"], [1, 1]))
 
     def test_the_wall_counts_only_the_chosen_bot(self):
         d = data([item(1, "waiting", bot="Nova"), item(2, "waiting", bot="Atlas")], {
@@ -136,7 +136,7 @@ class KnownDaysTest(unittest.TestCase):
 
     def test_nothing_is_claimed_after_the_last_good_sync(self):
         d = data([item(1, "planned", created=day(16))], ok_at=day(22, 15))
-        self.assertEqual(week_charts(d, NOW)["days"][-1], "12/22")
+        self.assertEqual(week_charts(d, NOW)["days"][-1], "2026-12-22")
         buckets = build_view(d, NOW, "week", project_map=PM)["trend"]["buckets"]
         self.assertEqual([b["covered"] for b in buckets], [True, True, False, False, False, False, False])
 
@@ -155,7 +155,8 @@ class KnownDaysTest(unittest.TestCase):
         self.assertEqual(metrics.last_ok_sync(loaded)["finished_at"], 2000)
         self.assertEqual(len(loaded["syncs"]), 51)
         sync = build_view(loaded, NOW, project_map=PM)["sync"]
-        self.assertEqual((sync["last_ok_at"], sync["last_error"]), (2000, "Orca 沒開"))
+        # A sentence that an older version stored is still there, marked as such.
+        self.assertEqual((sync["last_ok_at"], sync["last_error"]), (2000, [{"code": "old_text", "text": "Orca 沒開"}]))
 
 
 class MissingTimeTest(unittest.TestCase):

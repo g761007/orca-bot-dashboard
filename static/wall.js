@@ -1,10 +1,9 @@
 "use strict";
 // Project wall (/wall): one lane per project, one column per status, from
-// /api/wall. Loaded before app.js; uses its helpers (esc, botTag, STATUS…) at
+// /api/wall. Loaded before app.js; uses its helpers (esc, botTag, pill…) at
 // call time. Titles and notes are untrusted: every value goes through esc().
 
 const WALL_COLUMNS = [["needs_you", 2.38], ["waiting", 2.4], ["in_progress", 2.48], ["planned", 1.95], ["closed", 1.96]];
-const WALL_CLOSED = { 7: "最近 7 天", 30: "最近 30 天", all: "全部" };
 // What the reader opened or folded, kept across the 60-second refresh.
 const wallUi = { folded: new Set(), expanded: new Set(), idle: new Set() };
 
@@ -17,9 +16,15 @@ function showPane() {
   for (const a of $("tabs").querySelectorAll("a")) {
     if (a.dataset.tab === (state.tab === "board" ? "wall" : state.tab)) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
   }
-  const title = { overview: "團隊工作總覽", wall: "專案牆", board: state.boardProject || "專案" }[state.tab];
+  showTitle({ overview: t("page.overview"), wall: t("page.wall"), board: projectName(state.boardProject) || t("page.project") }[state.tab]);
+  document.title = `orca-bot-dashboard · ${$("pagetitle").textContent}`;
+}
+
+// The title of a board is the name of a project, so it is not in the language of the page.
+function showTitle(title) {
   $("pagetitle").textContent = title;
-  document.title = `orca-bot-dashboard · ${title}`;
+  if (state.tab === "board" && title === state.boardProject && title !== NO_PROJECT) $("pagetitle").lang = textLanguage(title);
+  else $("pagetitle").removeAttribute("lang");
 }
 
 // Shows what the address says, after a click on a data-nav link or back/forward.
@@ -45,17 +50,17 @@ async function fetchWall() {
 }
 
 // ---------------------------------------------------------------- render
-const noWaitingNote = (note) => (note === "" ? "沒有寫在等什麼" : "在等什麼：未知（狀態歷史不完整）");
-const projectLink = (name, fk) => `<a href="${esc(projectHref(name))}" data-nav data-fk="${esc(fk)}" title="打開${esc(name)}的看板">${esc(name)}</a>`;
-const alsoIn = (item, fk) => (item.also.length ? [`也在 ${item.also.map((n) => projectLink(n, `${fk}|also|${n}`)).join("、")}`] : []);
+const waitingReason = (note) => (note ? own(note) : tHtml(note === "" ? "wait.no_reason" : "wait.reason_unknown"));
+const projectLink = (name, fk) => `<a href="${esc(projectHref(name))}" data-nav data-fk="${esc(fk)}" title="${tHtml("card.board", { name: projectName(name) })}">${projectHtml(name)}</a>`;
+const alsoIn = (item, fk) => (item.also.length
+  ? [tHtml("card.also", { projects: safeHtml(item.also.map((n) => projectLink(n, `${fk}|also|${n}`)).join(tHtml("common.names"))) })] : []);
 
 function wallCard(item, project, now) {
   const fk = `item|${project}|${item.number}`;
-  let sub = "";
-  if (item.status === "waiting") sub = esc(item.note || noWaitingNote(item.note));
   return ticket(item, {
-    fk, now, sub, text: item.title, tip: `#${item.number} ${item.full_title}${item.note ? `\n${item.note}` : ""}`,
-    by: [esc(item.bot), ...alsoIn(item, fk), ...item.prs.map(prLink)], size: isClosed(item) ? 20 : 28,
+    fk, now, sub: item.status === "waiting" ? waitingReason(item.note) : "", text: item.title,
+    tip: ownText(`#${item.number} ${item.full_title}${item.note ? `\n${item.note}` : ""}`),
+    by: [botName(item.bot), ...alsoIn(item, fk), ...item.prs.map(prLink)], size: isClosed(item) ? 20 : 28,
   });
 }
 
@@ -66,40 +71,43 @@ function wallItems(cell, project, key, now) {
 }
 
 const moreButton = (more, all, key, fk) => (more
-  ? `<button class="more" data-wall="more" data-key="${esc(key)}" data-fk="${esc(fk)}" aria-expanded="${all}">${all ? "收合" : `還有 ${more} 件`}</button>` : "");
+  ? `<button class="more" data-wall="more" data-key="${esc(key)}" data-fk="${esc(fk)}" aria-expanded="${all}">${all ? tHtml("common.less") : tHtml("common.more", { n: more })}</button>` : "");
 
 const foldButton = (action, name, open) => `<button class="fold" data-wall="${action}" data-key="${esc(name)}" data-fk="${esc(`${action}|${name}`)}" aria-expanded="${open}"` +
-  ` aria-label="${esc(name)}的項目" title="${open ? "收合" : "展開"}"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 3.5L5 7l3.5-3.5"/></svg></button>`;
+  ` aria-label="${tHtml("wall.items_of", { name: projectName(name) })}" title="${tHtml(open ? "wall.fold" : "wall.unfold")}"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 3.5L5 7l3.5-3.5"/></svg></button>`;
 
 function wallLane(lane, now) {
   const open = !wallUi.folded.has(lane.name);
   const counts = Object.fromEntries(PRIORITY.map((s) => [s, lane.cells[s].count]));
   const cells = WALL_COLUMNS.map(([col]) => {
-    const cell = lane.cells[col], label = STATUS[col].label;
+    const cell = lane.cells[col];
     const body = !cell.count ? '<span class="none">—</span>'
-      : open ? wallItems(cell, lane.name, `${lane.name}|${col}`, now) : `<span class="folded">${cell.count} 件</span>`;
-    return `<div class="wcell${cell.count ? "" : " empty"}" role="group" aria-label="${esc(lane.name)}，${label} ${cell.count} 件"><div class="wlabel">${pill(col)}</div>${body}</div>`;
+      : open ? wallItems(cell, lane.name, `${lane.name}|${col}`, now) : `<span class="folded">${tHtml("common.items", { n: cell.count })}</span>`;
+    return `<div class="wcell${cell.count ? "" : " empty"}" role="group" aria-label="${tHtml("wall.cell", { name: projectName(lane.name), status: statusName(col), n: cell.count })}"><div class="wlabel">${pill(col)}</div>${body}</div>`;
   }).join("");
-  return `<section class="wgrid" aria-label="${esc(lane.name)}"><div class="wname">${foldButton("fold", lane.name, open)}` +
-    `<h2>${projectLink(lane.name, `project|${lane.name}`)}</h2><small>未結案 ${lane.open}</small>${mixBar(counts)}</div>${cells}</section>`;
+  return `<section class="wgrid" aria-label="${esc(projectName(lane.name))}"><div class="wname">${foldButton("fold", lane.name, open)}` +
+    `<h2>${projectLink(lane.name, `project|${lane.name}`)}</h2><small>${tHtml("wall.open", { n: lane.open })}</small>${mixBar(counts)}</div>${cells}</section>`;
 }
 
-function wallTile(p, range, now) {
+function wallTile(p, days, now) {
   const open = wallUi.idle.has(p.name);
-  const last = p.last_closed_at == null ? "最後結案時間未知" : `最後結案 ${fmtDate(p.last_closed_at)}`;
+  const last = p.last_closed_at == null ? tHtml("wall.last_unknown") : tHtml("wall.last_closed", { date: fmtDate(p.last_closed_at) });
+  const closed = days ? tHtml("wall.closed_days", { days, n: p.closed.count }) : tHtml("wall.closed_all", { n: p.closed.count });
   let body = "";
   if (open) {
     body = p.closed.count ? `<div class="tilecards">${wallItems(p.closed, p.name, `idle|${p.name}`, now)}</div>`
-      : `<small>${range}沒有結案的項目。${allClosedButton(`all|${p.name}`)}</small>`;
+      : `<small>${noneClosed(days, `all|${p.name}`)}</small>`;
   }
   return `<div class="tile${open ? " unfolded" : ""}"><div class="wname">${foldButton("idle", p.name, open)}<h2>${projectLink(p.name, `project|${p.name}`)}</h2>` +
-    `<small>${range}結案 ${p.closed.count} · ${last}</small></div>${body}</div>`;
+    `<small>${closed} · ${last}</small></div>${body}</div>`;
 }
 
-const allClosedButton = (fk) => `<button class="link" data-wall="all" data-fk="${esc(fk)}">看全部結案</button>`;
+// Nothing was closed in the chosen days, and a way to the older ones.
+const noneClosed = (days, fk) => tHtml("wall.none_closed", { n: days, older: safeHtml(`<button class="link" data-wall="all" data-fk="${esc(fk)}">${tHtml("wall.see_closed")}</button>`) });
+const closedDays = (closed) => (closed === "all" ? 0 : Number(closed)); // 0: no limit
 
 function renderWallFilters() {
-  fillSelect("wbot", [["", "全部 Bot"], ...(state.view?.bots || []).map((b) => [b, b])], state.wallBot);
+  fillSelect("wbot", [["", t("filter.all_bots")], ...(state.view?.bots || []).map((b) => [b, b])], state.wallBot);
   $("wclosed").value = state.wallClosed;
 }
 
@@ -107,26 +115,26 @@ function renderWall() {
   const w = state.wall, box = $("wall");
   renderWallFilters();
   if (w?.failed) {
-    box.innerHTML = feedback(2, "讀不到專案牆的資料。服務可能沒在執行，或還是舊版，重新啟動服務後再重新整理。", "error");
+    box.innerHTML = feedback(2, tHtml("wall.unreadable"), "error");
     return;
   }
-  if (!w || !state.view) { box.innerHTML = feedback(0, "正在載入…"); return; }
+  if (!w || !state.view) { box.innerHTML = feedback(0, tHtml("common.loading")); return; }
   if (w.project_error || firstSync()) { box.innerHTML = ""; return; } // the banner above explains it
 
-  const range = w.closed === "all" ? "全部" : WALL_CLOSED[w.closed];
+  const days = closedDays(w.closed);
   // A column with nothing in any lane gives its width to the others.
   box.style.setProperty("--wcols", WALL_COLUMNS.map(([col, weight]) => (w.lanes.some((l) => l.cells[col].count) ? `minmax(0,${weight}fr)` : "108px")).join(" "));
-  const head = `<div class="wgrid whead"><div>專案 · ${w.lanes.length}</div>${WALL_COLUMNS.map(([col]) => `<div>${pill(col)}</div>`).join("")}</div>`;
+  const head = `<div class="wgrid whead"><div>${tHtml("wall.projects", { n: w.lanes.length })}</div>${WALL_COLUMNS.map(([col]) => `<div>${pill(col)}</div>`).join("")}</div>`;
   const nothing = !w.lanes.length && !w.totals.closed;
   const notes = [];
-  if (w.unknown_open) notes.push(feedback(4, `另有 ${w.unknown_open} 件未結案項目的狀態無法辨識，沒有放進欄位。`));
-  if (!w.totals.closed && w.closed !== "all" && !nothing) notes.push(`<p class="hint">${range}沒有結案的項目。${allClosedButton("all|wall")}</p>`);
-  if (nothing) notes.push(feedback(6, `沒有符合篩選的工作${w.closed === "all" ? "" : `（結案只看${range}）`}`, "", '<button class="btn" data-wall="clear" data-fk="wall|clear">清除篩選</button>'));
+  if (w.unknown_open) notes.push(feedback(4, tHtml("wall.unknown_status", { n: w.unknown_open })));
+  if (!w.totals.closed && days && !nothing) notes.push(`<p class="hint">${noneClosed(days, "all|wall")}</p>`);
+  if (nothing) notes.push(feedback(6, days ? tHtml("wall.empty", { n: days }) : tHtml("list.empty"), "", `<button class="btn" data-wall="clear" data-fk="wall|clear">${tHtml("common.clear")}</button>`));
   keepFocus(() => {
     box.innerHTML = `<div class="counters">${counters(w.totals, w.week)}</div>${notes.join("")}` +
-      (w.lanes.length ? head + w.lanes.map((l) => wallLane(l, w.now)).join("") : nothing ? "" : `<p class="hint">${w.bot ? `${esc(w.bot)} ` : ""}目前沒有未結案的項目。</p>`) +
-      (w.idle.length ? `<h2 class="idlehead">沒有未結案工作 · ${w.idle.length}</h2><div class="tiles">${w.idle.map((p) => wallTile(p, range, w.now)).join("")}</div>` : "") +
-      '<footer>等待超過 24 小時會標 ⚠\uFE0E。同時屬於兩個專案的項目兩邊都會出現，上方的件數只算一次。專案依對照檔 projects.ini 判斷。</footer>';
+      (w.lanes.length ? head + w.lanes.map((l) => wallLane(l, w.now)).join("") : nothing ? "" : `<p class="hint">${w.bot ? tHtml("wall.none_open_bot", { bot: safeHtml(own(w.bot)) }) : tHtml("wall.none_open")}</p>`) +
+      (w.idle.length ? `<h2 class="idlehead">${tHtml("wall.idle", { n: w.idle.length })}</h2><div class="tiles">${w.idle.map((p) => wallTile(p, days, w.now)).join("")}</div>` : "") +
+      `<footer>${tHtml("footer.wall")}</footer>`;
   });
 }
 

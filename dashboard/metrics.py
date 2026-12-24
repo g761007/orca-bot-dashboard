@@ -8,6 +8,7 @@ import os
 from bisect import bisect_right
 from datetime import date, datetime, timedelta
 
+from . import messages
 from .privacy import mask_title, pr_url
 from .projects import UNCATEGORIZED
 
@@ -70,15 +71,6 @@ def shift_anchor(kind, anchor, step):
     if kind == "week":
         return anchor + timedelta(days=7 * step)
     return _add_months(anchor.replace(day=1), step)
-
-
-def period_label(kind, start, end):
-    if kind == "day":
-        return "%d 年 %d 月 %d 日" % (start.year, start.month, start.day)
-    if kind == "week":
-        last = end - timedelta(days=1)
-        return "%d/%d/%d – %d/%d" % (start.year, start.month, start.day, last.month, last.day)
-    return "%d 年 %d 月" % (start.year, start.month)
 
 
 def in_range(ms, start_ms, end_ms):
@@ -191,7 +183,7 @@ def week_charts(data, now_ms, bot=None, roster=()):
     def day_of(ms):
         return bisect_right(borders, ms) - 1 if ms is not None and borders[0] <= ms < borders[-1] else None
 
-    items = [i for i in data["items"] if not bot or (i.get("bot") or "未知") == bot]
+    items = [i for i in data["items"] if not bot or i.get("bot") == bot]
     entered = {s: [set() for _ in days] for s in OPEN_STATUSES + ("closed",)}
     activity = {name: [0] * len(days) for name in roster}
     for it in items:
@@ -217,7 +209,7 @@ def week_charts(data, now_ms, bot=None, roster=()):
 
     items_known, events_known = known(gone), known(gone_or_partial)
     return {
-        "days": ["%d/%d" % (d.month, d.day) for d in days],
+        "days": [d.isoformat() for d in days],
         "entered": {s: [len(n) if ok else None for n, ok in zip(sets, items_known if s == "closed" else events_known)]
                     for s, sets in entered.items()},
         "activity": {name: [n if ok else None for n, ok in zip(counts, events_known)]
@@ -233,24 +225,20 @@ def bot_order(bots, item_bots):
 
 # --- trend ------------------------------------------------------------------
 def trend_buckets(kind, anchor, mode):
-    """List of (start_date, end_date, label) for the chart."""
+    """List of (start_date, end_date) for the chart."""
     if mode == "weeks8":
         last_start, _ = period_bounds("week", anchor)
         starts = [last_start - timedelta(days=7 * i) for i in range(7, -1, -1)]
-        return [(s, s + timedelta(days=7), "%d/%d" % (s.month, s.day)) for s in starts]
+        return [(s, s + timedelta(days=7)) for s in starts]
     if mode == "months6":
         first = _add_months(anchor.replace(day=1), -5)
-        out = []
-        for i in range(6):
-            s = _add_months(first, i)
-            out.append((s, _add_months(s, 1), "%d/%d" % (s.year, s.month)))
-        return out
+        return [(_add_months(first, i), _add_months(first, i + 1)) for i in range(6)]
     if kind == "day":
         days = [anchor - timedelta(days=i) for i in range(6, -1, -1)]
     else:
         start, end = period_bounds(kind, anchor)
         days = [start + timedelta(days=i) for i in range((end - start).days)]
-    return [(d, d + timedelta(days=1), "%d/%d" % (d.month, d.day)) for d in days]
+    return [(d, d + timedelta(days=1)) for d in days]
 
 
 # --- view -------------------------------------------------------------------
@@ -280,8 +268,8 @@ def build_view(data, now_ms, kind="month", anchor=None, trend="period", project_
         rows.append({
             "number": it["number"],
             "title": mask_title(it.get("title")),
-            "bot": it.get("bot") or "未知",
-            "project": "、".join(projects),  # for display and sorting
+            "bot": it.get("bot"),  # None: not known
+            "project": "、".join(projects),  # for sorting
             "projects": projects,
             "status": status if known else "unknown",
             "open": is_open,
@@ -335,7 +323,7 @@ def build_view(data, now_ms, kind="month", anchor=None, trend="period", project_
                     "days": STALL_DAYS},
         "undelivered": {
             "count": len(undelivered),
-            "rows": [{"bot": m["from_bot"] or "未知", "created_at": m["created_at"],
+            "rows": [{"bot": m["from_bot"], "created_at": m["created_at"],
                       "type": m["type"]} for m in undelivered],
         },
     }
@@ -345,7 +333,7 @@ def build_view(data, now_ms, kind="month", anchor=None, trend="period", project_
     known_until = last_ok["finished_at"] if last_ok else now_ms
     coverage_start, missing = first_known_ms(items_raw), missing_items(items_raw)
     buckets = []
-    for b_start, b_end, label in trend_buckets(kind, anchor, trend):
+    for b_start, b_end in trend_buckets(kind, anchor, trend):
         bs, be = date_start_ms(b_start), date_start_ms(b_end)
         future = b_start > today
         covered = not future and is_known(bs, be, coverage_start, known_until, missing)
@@ -353,10 +341,10 @@ def build_view(data, now_ms, kind="month", anchor=None, trend="period", project_
         if covered:
             for r in rows:
                 if in_range(r["created_at"], bs, be):
-                    opened[r["bot"]] = opened.get(r["bot"], 0) + 1
+                    opened[r["bot"] or ""] = opened.get(r["bot"] or "", 0) + 1
                 if r["status"] in CLOSED_STATUSES and in_range(r["closed_at"], bs, be):
-                    closed[r["bot"]] = closed.get(r["bot"], 0) + 1
-        buckets.append({"label": label, "start": bs, "end": be, "future": future,
+                    closed[r["bot"] or ""] = closed.get(r["bot"] or "", 0) + 1
+        buckets.append({"date": b_start.isoformat(), "start": bs, "end": be, "future": future,
                         "covered": covered, "opened": opened, "closed": closed})
 
     syncs = data["syncs"]
@@ -364,14 +352,15 @@ def build_view(data, now_ms, kind="month", anchor=None, trend="period", project_
     sync_info = {
         "last_ok_at": last_ok["finished_at"] if last_ok else None,
         "last_attempt_at": last_done["finished_at"] if last_done else None,
-        "last_error": last_done["error"] if last_done and not last_done["ok"] else None,
+        "last_error": messages.from_text(last_done["error"]) if last_done and not last_done["ok"] else None,
     }
 
     next_anchor = shift_anchor(kind, anchor, 1)
     return {
         "now": now_ms,
         "period": {
-            "kind": kind, "anchor": anchor.isoformat(), "label": period_label(kind, start, end),
+            "kind": kind, "anchor": anchor.isoformat(),
+            "first": start.isoformat(), "last": (end - timedelta(days=1)).isoformat(),
             "start": start_ms, "end": end_ms,
             "prev": shift_anchor(kind, anchor, -1).isoformat(),
             "next": next_anchor.isoformat() if period_bounds(kind, next_anchor)[0] <= today else None,

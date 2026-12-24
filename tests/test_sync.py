@@ -184,8 +184,10 @@ class IncompleteEventsTest(unittest.TestCase):
     def test_a_known_item_whose_new_events_cannot_be_read(self):
         self.round([self.made], last="e1")
         self.assertEqual(self.item()["events_complete"], 1)
-        self.round(OrcaError("orca bot item show 失敗（exit 1）"))
-        self.assertIn("失敗", self.result[1])
+        self.round(OrcaError("orca_failed", command="bot item show", exit=1))
+        self.assertEqual(self.result, (False, "orca bot item show failed (exit 1)"))  # for the terminal
+        self.assertEqual(json.loads(self.data()["syncs"][0]["error"]),                # for the pages
+                         [{"command": "bot item show", "exit": 1, "code": "orca_failed"}])
         self.assertEqual(self.item()["events_complete"], 0)  # its latest change is missing, so nothing is claimed
         self.assertEqual([e["event_id"] for e in self.data()["events"][1]], ["e1"])
         self.round([self.made, self.moved])
@@ -209,6 +211,8 @@ class IncompleteEventsTest(unittest.TestCase):
                 self.assertEqual((len(data["events"].get(2, [])), len(data["messages"])), (1, 1))
                 self.assertEqual(self.item()["events_complete"], 0)
                 self.assertFalse(self.result[0])
+                problem = json.loads(data["syncs"][0]["error"])[0]
+                self.assertEqual((problem["code"], problem["number"]), ("item_unreadable", 1))
 
     def test_an_event_that_arrives_while_reading_is_no_reason_to_try_again(self):
         # Orca named e1 as the last one, then e2 was added before the events were read.
@@ -220,12 +224,12 @@ class IncompleteEventsTest(unittest.TestCase):
 
     def test_a_known_part_of_the_history_stays_known_in_the_charts(self):
         self.round([self.made], last="e1")
-        self.round(OrcaError("x"))
+        self.round(OrcaError("orca_timeout", command="x"))
         items = [i for i in self.data()["items"] if i["number"] == 1]
         self.assertEqual(metrics.missing_history(items, self.data()["events"]), [(self.t, math.inf)])
         self.round([self.made, self.moved])
         self.now += 9 * 3600000
-        self.round(OrcaError("x"), last="e3")
+        self.round(OrcaError("orca_timeout", command="x"), last="e3")
         items = [i for i in self.data()["items"] if i["number"] == 1]
         self.assertEqual(metrics.missing_history(items, self.data()["events"]), [(self.t + 10, math.inf)])
 

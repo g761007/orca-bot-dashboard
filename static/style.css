@@ -10,6 +10,7 @@ small,.sub,.hint,footer{font-size:var(--small);color:var(--dim)}
 a{color:var(--blue);font-weight:600;text-decoration:none}
 a:hover{text-decoration:underline}
 h1{margin:14px 0;font:850 var(--title)/1.5 var(--display);letter-spacing:-.04em}
+h1:lang(ja){letter-spacing:0}
 h1:focus{outline:none}
 h2{margin:0 0 var(--s3);font-size:var(--heading)}
 .hint{margin:0 0 var(--s4)}
@@ -25,10 +26,11 @@ header nav{display:flex;gap:var(--s3)}
 header nav a{color:var(--dim);padding:7px var(--s3);border-radius:var(--pill)}
 header nav a[aria-current]{background:var(--accent);color:var(--bg)}
 #syncline.stale{color:var(--warning)}
-#theme{display:grid;place-items:center;flex:none;width:40px;height:40px;padding:0;border:var(--border);border-radius:50%;background:var(--subtle);color:var(--accent);cursor:pointer}
-#theme svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linejoin:round;stroke-linecap:round}
-#theme:hover{background:var(--accent);color:var(--bg)}
-#theme:active{scale:.94}
+.switches{position:relative;display:flex;gap:var(--s2)}
+.round{display:grid;place-items:center;flex:none;width:40px;height:40px;padding:0;border:var(--border);border-radius:50%;background:var(--subtle);color:var(--accent);cursor:pointer}
+.round svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linejoin:round;stroke-linecap:round}
+.round:hover{background:var(--accent);color:var(--bg)}
+.round:active{scale:.94}
 .turn{animation:turn var(--turn) ease-out}
 @keyframes turn{from{transform:rotate(-55deg) scale(.75)}}
 
@@ -304,6 +306,10 @@ ul.links li{display:flex;align-items:baseline;gap:var(--s2)}
   .wgrid .clock,.tilecards .clock{grid-area:1/3}
   .wgrid .state::after,.tilecards .state::after{content:none}
   .whead .pill{padding:3px 5px;font-size:var(--tiny)}
+  /* longer words than the Chinese ones: a line of its own for "Canceled", a smaller first heading */
+  :root:not(:lang(zh)) :is(.wgrid,.tilecards) .state{grid-area:2/1/auto/-1;white-space:nowrap}
+  :root:not(:lang(zh)) :is(.wgrid,.tilecards) .state+.desc{grid-area:3/1/auto/-1}
+  :root:not(:lang(zh)) .whead>:first-child{font-size:var(--tiny);white-space:nowrap}
   .wgrid .ticket:not(.closed) .open{--lines:3}
   .wgrid .mix{width:100%}
   .list td:nth-child(5),.list th:nth-child(5){display:none}
@@ -347,7 +353,7 @@ ul.links li{display:flex;align-items:baseline;gap:var(--s2)}
   header nav{gap:var(--s2)}
   header nav a{padding:6px;font-size:var(--control)}
   #syncline{display:none}
-  #theme{margin-left:auto}
+  .switches{margin-left:auto}
   .top .tools{margin-bottom:var(--s3)}
   #period{margin-left:auto}
   .counters{grid-template-columns:repeat(6,1fr)}
@@ -367,9 +373,13 @@ ul.links li{display:flex;align-items:baseline;gap:var(--s2)}
   .trend{display:block}
   #chart{margin:var(--s3) 0}
 }
-@media(max-width:540px){.brand{gap:var(--s1);font-size:var(--tiny)}.brand svg{width:18px}}
+@media(max-width:540px){
+  .brand{gap:var(--s1);font-size:var(--tiny)}
+  .brand svg{width:18px}
+  :root:not(:lang(zh)) header nav{order:1;width:100%} /* longer names: a line of their own */
+}
 @media(prefers-reduced-motion:reduce){
   *,*::before,*::after{animation:none!important;transition:none!important}
   /* the marks that are turned for good keep their shape */
-  :is(.btn,.counter,.ticket,.work,#theme):is(:hover,:active,:has(.open:active)),.ticket:hover .face{transform:none!important;scale:none!important}
+  :is(.btn,.counter,.ticket,.work,.round):is(:hover,:active,:has(.open:active)),.ticket:hover .face{transform:none!important;scale:none!important}
 }

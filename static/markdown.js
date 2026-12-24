@@ -10,7 +10,7 @@
 // links, ...) stays as plain text. Only http:// and https:// URLs become links.
 //
 // renderMarkdown(text) returns a <div class="text md">; it may throw, so
-// callers fall back to plain text.
+// callers fall back to plain text. The only words of its own come from t() in language.js.
 
 const MD_SAFE_URL = /^https?:\/\/[^\s<>"']+$/i;
 const MD_BARE_URL = /https?:\/\/[^\s<>"'（）「」，。]+/gi;
@@ -98,7 +98,7 @@ function mdInline(s, noLinks) {
         flush();
         const link = mdLink(m[2], mdInline(m[1], true)), other = mdOtherHost(link.textContent, m[2]);
         out.push(link);
-        if (other) out.push(document.createTextNode(`（${other}）`));
+        if (other) out.push(document.createTextNode(t("item.other_site", { host: other })));
         i += m[0].length; continue;
       }
     }

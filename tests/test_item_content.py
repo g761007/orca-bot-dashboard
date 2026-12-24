@@ -92,12 +92,17 @@ class ParseContentTest(unittest.TestCase):
             "images": [{"path": HOME + "/shot.png", "name": "shot.png"}],
         }), {BOT_ID: "Builder"})
         self.assertEqual(bot["author"], "Builder")
-        self.assertEqual(bot["text"], "Please choose\n• Which one?（A／B）\n（附圖 1 張，未保存）")
+        self.assertEqual(bot["text"], "Please choose\n• Which one? (A / B)\n（附圖 1 張，未保存）")
         self.assertNotIn("shot.png", bot["text"])
         again = parse_event(bot_event("e6", "commented", 5, {
             "text": "Which one? A or B",
             "ask": {"questions": [{"prompt": "Which one?", "options": [{"label": "A"}]}]}}))
         self.assertEqual(again["text"], "Which one? A or B")  # not repeated
+        for prompt, options, want in (("要用哪個？", "甲乙", "• 要用哪個？（甲／乙）"), ("どちら？", "AB", "• どちら？（A／B）"),
+                                      ("Which one?", "甲乙", "• Which one?（甲／乙）")):
+            e = parse_event(bot_event("e7", "commented", 5, {"ask": {"questions": [
+                {"prompt": prompt, "options": [{"label": o} for o in options]}]}}))
+            self.assertEqual(e["text"], want)
         owner = parse_event(owner_comment("e3", 6, "ok"))
         self.assertEqual(owner["author"], "擁有者")
         unknown = parse_event(raw_event("e4", "commented", 7, {"text": "x"}), {})
@@ -375,6 +380,8 @@ class OldTextTest(unittest.TestCase):
         with closing(sqlite3.connect(self.db)) as conn:
             conn.execute("UPDATE items SET links=NULL, description=NULL, title='' WHERE number=1")
             conn.execute("UPDATE items SET links=? WHERE number=2", ("{broken " + self.KEY,))
+            for error in ("7", "[1]", "null", json.dumps([{"code": "orca_not_run", "path": self.KEY, "reason": None}])):
+                conn.execute("INSERT INTO syncs(started_at, finished_at, ok, error) VALUES(1, 2, 0, ?)", (error,))
             conn.commit()
         self.start()
         self.assertEqual(self.version(), store.MASK_VERSION)

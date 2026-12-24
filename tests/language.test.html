@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>language tests</title>
+<link rel="icon" href="data:,">
+</head>
+<body>
+<!-- Dependency-free tests for static/language.js and static/words/ with an invented browser and storage.
+     Open this file in a browser (file:// is fine); the result is shown on the page and in document.title.
+     That the keys fit together is checked in tests/test_language.py. -->
+<p><b id="text" data-t="page.overview"></b><i id="label" data-t-label="page.tabs"></i></p>
+<pre id="out"></pre>
+<script>
+"use strict";
+let browser = ["fr-FR", "ja"];
+Object.defineProperty(navigator, "languages", { get: () => browser });
+const storage = {
+  data: {}, refuse: true, // already while the script starts
+  check() { if (this.refuse) throw new DOMException("refused", "SecurityError"); },
+  getItem(k) { this.check(); return this.data[k] ?? null; },
+  setItem(k, v) { this.check(); this.data[k] = String(v); },
+};
+Object.defineProperty(window, "localStorage", { value: storage });
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`); // as in app.js
+</script>
+<script src="../static/words/zh-Hant-TW.js"></script>
+<script src="../static/words/en.js"></script>
+<script src="../static/words/ja.js"></script>
+<script src="../static/language.js"></script>
+<script>
+"use strict";
+const results = [];
+function check(name, fn) {
+  let bad;
+  try { bad = fn(); } catch (e) { bad = `THROW ${e.stack || e}`; }
+  results.push({ name, bad });
+}
+const same = (got, want) => (JSON.stringify(got) === JSON.stringify(want) ? "" : `${JSON.stringify(got)}, not ${JSON.stringify(want)}`);
+const button = document.getElementById("language"), menu = document.getElementById("languages");
+const inAll = (fn) => Object.fromEntries(Object.keys(LANGUAGES).map((tag) => { useLanguage(tag); return [tag, fn(tag)]; }));
+const ALL = { zh: "zh-Hant-TW", en: "en", ja: "ja" };
+
+// ---- which language
+check("with storage refused the browser decides, and the page has its lang at once", () => same([language, document.documentElement.lang], ["ja", "ja"]));
+storage.refuse = false;
+for (const [languages, want] of [[["zh-TW"], "zh"], [["zh"], "zh"], [["zh-CN", "en"], "zh"], [["zh-Hans-SG"], "zh"], [["ZH-hk"], "zh"], [["ja-JP", "en"], "ja"], [["en-GB", "ja"], "en"],
+  [["fr-FR", "de", "ja", "en"], "ja"], [["ko", "en-US", "zh-TW"], "en"], [["fr", "de"], "en"], [["jav", "zha", "eng"], "en"], [[], "en"], [undefined, "en"]]) {
+  check(`the browser asks for ${JSON.stringify(languages)}`, () => { browser = languages; return same(firstLanguage(), ALL[want]); });
+}
+browser = ["ja"];
+check("a stored choice wins over the browser", () => { storage.data["dashboard.language"] = "en"; return same(firstLanguage(), "en"); });
+for (const odd of ["fr", "", "zh", "EN", "null", "constructor", "__proto__", "<b>"]) {
+  check(`a stored value that is no language counts as no choice: ${JSON.stringify(odd)}`, () => { storage.data["dashboard.language"] = odd; return same(firstLanguage(), "ja"); });
+}
+
+// ---- sentences
+const EVIL = `"><img src=x onerror=alert(1)><script>alert(1)<\/script>'&amp;{n}{name}{time}$&`;
+check("no value becomes HTML or a place for another value, in any sentence of any language", () => {
+  const bad = [];
+  inAll((tag) => {
+    for (const [key, entry] of Object.entries(LANGUAGES[tag].words)) {
+      const places = [...(entry.other ?? entry).matchAll(/\{(\w+)\}/g)].map((m) => m[1]), counted = typeof entry !== "string";
+      const values = Object.fromEntries(places.map((p) => [p, counted && p === "n" ? 2 : EVIL])), n = Object.values(values).filter((v) => v === EVIL).length;
+      const box = document.createElement("div");
+      box.innerHTML = `<p title="${tHtml(key, values)}">${tHtml(key, values)}</p>`;
+      const p = box.firstElementChild;
+      if (box.querySelectorAll("*").length !== 1 || p.attributes.length !== 1 || p.textContent !== t(key, values) || p.title !== t(key, values) || t(key, values).split(EVIL).length !== n + 1) bad.push(`${tag} ${key}`);
+    }
+  });
+  return bad.join();
+});
+check("only HTML that is marked as made here stays HTML", () => {
+  useLanguage("en");
+  return same([tHtml("card.also", { projects: safeHtml("<b>x</b>") }), tHtml("card.also", { projects: { html: "<b>x</b>" } }), t("card.also", { projects: "<b>x</b>" })],
+    ["Also in <b>x</b>", "Also in [object Object]", "Also in <b>x</b>"]);
+});
+check("one and many, and numbers in the way of the language", () =>
+  same(inAll(() => [0, 1, 2, 1234].map((n) => t("common.items", { n }))), {
+    "zh-Hant-TW": ["0 件", "1 件", "2 件", "1,234 件"], en: ["0 items", "1 item", "2 items", "1,234 items"], ja: ["0件", "1件", "2件", "1,234件"] }));
+
+// ---- dates
+check("moments, in the zone of the server", () =>
+  same(inAll(() => [moment(Date.UTC(2026, 0, 5, 1, 3), "time", "Asia/Taipei"), moment(Date.UTC(2026, 11, 24, 23, 30), "date", "Asia/Tokyo"), moment(Date.UTC(2026, 11, 24, 16, 5), "time", "Asia/Taipei")]), {
+    "zh-Hant-TW": ["01/05 09:03", "12/25", "12/25 00:05"], en: ["Jan 5, 09:03", "Dec 25", "Dec 25, 00:05"], ja: ["01/05 09:03", "12/25", "12/25 00:05"] }));
+check("days, weeks and months of the calendar", () =>
+  same(inAll(() => [...["day", "tick", "strip", "month", "full_day", "full_month"].map((k) => calendar("2026-02-04", k)), calendarWeek("2026-12-21", "2026-12-27"), calendarWeek("2026-12-28", "2027-01-03")]), {
+    "zh-Hant-TW": ["2/4", "2/4", "4 日", "2 月", "2026 年 2 月 4 日", "2026 年 2 月", "2026/12/21 – 12/27", "2026/12/28 – 1/3"],
+    en: ["Feb 4", "2/4", "Feb 4", "Feb", "Feb 4, 2026", "February 2026", "Dec 21 – 27, 2026", "Dec 28, 2026 – Jan 3, 2027"],
+    ja: ["2/4", "2/4", "4日", "2月", "2026年2月4日", "2026年2月", "2026/12/21～12/27", "2026/12/28～1/3"] }));
+check("durations", () =>
+  same(inAll(() => [duration(1, "minute"), duration(5, "hour"), duration(1, "day"), duration(12, "day")]), {
+    "zh-Hant-TW": ["1 分鐘", "5 小時", "1 天", "12 天"], en: ["1 min", "5 hr", "1 day", "12 days"], ja: ["1分", "5時間", "1日", "12日"] }));
+
+// ---- what the server says
+check("a known message is in the language of the page", () =>
+  same(inAll(() => problemText({ code: "orca_failed", command: "bot list", exit: 1 })), {
+    "zh-Hant-TW": "orca bot list 失敗（exit 1）", en: "orca bot list failed (exit 1)", ja: "orca bot list が失敗しました（exit 1）" }));
+check("numbers in it are names, not amounts; lists are joined", () => {
+  useLanguage("en");
+  return same([problemText({ code: "item_unreadable", number: 1234, type: "KeyError" }).includes("#1234 "), problemText({ code: "ini_section", found: ["[a]", "[b]"] }).endsWith("[a], [b]")], [true, true]);
+});
+check("anything else gets the general sentence, never nothing", () => {
+  const general = inAll(() => t("server.unknown"));
+  for (const odd of [{ code: "from_a_newer_server", x: 1 }, { code: "constructor" }, { code: 7 }, {}, null, undefined, "x", []]) {
+    const got = inAll(() => problemText(odd));
+    if (same(got, general)) return `${JSON.stringify(odd)}: ${same(got, general)}`;
+  }
+  return Object.values(general).every((g) => g.length > 5) ? "" : "empty";
+});
+check("a Chinese sentence of an older version is shown on the Chinese page only", () => {
+  const got = inAll(() => problemText({ code: "old_text", text: "Orca 沒開" }));
+  return same([got["zh-Hant-TW"], /沒開/.test(got.en + got.ja), got.en.length > 5 && got.ja.length > 5], ["Orca 沒開", false, true]);
+});
+
+// ---- texts from outside
+check("only kana prove a language", () =>
+  same(["ログイン", "設定の確認", "カード", "設定確認", "登入畫面", "Fix login", "PR #5", "", "結案・ー"].map(textLanguage), ["ja", "ja", "ja", "", "", "", "", "", ""]));
+check("what the program put into a text is translated, the rest is not", () =>
+  same(inAll(() => ownText("看 [已遮蔽] 和 [已遮蔽]\n（附圖 1 張，未保存）\n好\n（附圖 2 張，未保存）")), {
+    "zh-Hant-TW": "看 [已遮蔽] 和 [已遮蔽]\n（附圖 1 張，未保存）\n好\n（附圖 2 張，未保存）",
+    en: "看 [masked] 和 [masked]\n（附圖 1 張，未保存）\n好\n(2 images, not stored)", ja: "看 [マスク済み] 和 [マスク済み]\n（附圖 1 張，未保存）\n好\n（画像2枚、保存していません）" }));
+check("the group without a project has a name in every language; a real project keeps its own", () =>
+  same(inAll(() => ["未分類", "No project", "プロジェクトなし", "Acorn"].map(projectName)), {
+    "zh-Hant-TW": ["未分類", "No project", "プロジェクトなし", "Acorn"], en: ["No project", "No project", "プロジェクトなし", "Acorn"], ja: ["未分類", "No project", "プロジェクトなし", "Acorn"] }));
+
+useLanguage("en");
+const fails = results.filter((r) => r.bad);
+document.getElementById("out").textContent = results.map((r) => (r.bad ? `FAIL ${r.name}\n     ${r.bad}` : `ok   ${r.name}`)).join("\n");
+document.title = fails.length ? `FAIL ${fails.length}/${results.length}` : `PASS ${results.length}`;
+</script>
+</body>
+</html>

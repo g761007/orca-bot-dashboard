@@ -4,6 +4,8 @@ import os
 import shutil
 import subprocess
 
+from .messages import Problem
+
 _CANDIDATES = (
     "/Applications/Orca.app/Contents/Resources/bin/orca",
     os.path.expanduser("~/Applications/Orca.app/Contents/Resources/bin/orca"),
@@ -11,7 +13,7 @@ _CANDIDATES = (
 CHILD_UMASK = -1  # -1 leaves it as it is
 
 
-class OrcaError(Exception):
+class OrcaError(Problem):
     pass
 
 
@@ -25,7 +27,7 @@ def find_orca():
     for path in _CANDIDATES:
         if os.path.exists(path):
             return path
-    raise OrcaError("找不到 orca CLI；請設定 ORCA_BIN 指向 orca 執行檔")
+    raise OrcaError("orca_missing")
 
 
 def _plain_env():
@@ -47,17 +49,18 @@ class OrcaCli:
                 env=_plain_env(), stdin=subprocess.DEVNULL, umask=CHILD_UMASK,
             )
         except subprocess.TimeoutExpired:
-            raise OrcaError("orca %s 逾時" % args[0])
+            raise OrcaError("orca_timeout", command=args[0])
         except OSError as e:  # the path is wrong, or not a program
-            raise OrcaError("執行不了 %s（%s）；請把 ORCA_BIN 設成 orca 執行檔的完整路徑" % (self.binary, e.strerror))
+            raise OrcaError("orca_not_run", path=self.binary, reason=e.strerror)
+        command = " ".join(args[:3])
         if proc.returncode != 0:
-            raise OrcaError("orca %s 失敗（exit %d）" % (" ".join(args[:3]), proc.returncode))
+            raise OrcaError("orca_failed", command=command, exit=proc.returncode)
         try:
             data = json.loads(proc.stdout)
         except ValueError:
-            raise OrcaError("orca %s 回傳的不是 JSON" % " ".join(args[:3]))
+            raise OrcaError("orca_not_json", command=command)
         if not data.get("ok", False):
-            raise OrcaError("orca %s 回報錯誤" % " ".join(args[:3]))
+            raise OrcaError("orca_error", command=command)
         return data.get("result") or {}
 
     # --- read-only commands -------------------------------------------------

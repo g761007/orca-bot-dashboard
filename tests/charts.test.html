@@ -14,9 +14,14 @@
 // What charts.js takes from app.js.
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 const PRIORITY = ["needs_you", "waiting", "in_progress", "planned"];
-const STATUS = Object.fromEntries(PRIORITY.map((s) => [s, { label: s }]));
+const statusName = (s) => s;
 const botTag = (b) => esc(b);
+Object.defineProperty(navigator, "languages", { value: ["zh-TW"] }); // the words below are the Chinese ones
 </script>
+<script src="../static/words/zh-Hant-TW.js"></script>
+<script src="../static/words/en.js"></script>
+<script src="../static/words/ja.js"></script>
+<script src="../static/language.js"></script>
 <script src="../static/charts.js"></script>
 <script>
 "use strict";
@@ -28,7 +33,7 @@ function check(name, fn) {
 }
 const draw = (html) => { const box = document.createElement("div"); box.innerHTML = html; return box; };
 const same = (got, want) => (JSON.stringify(got) === JSON.stringify(want) ? "" : `${JSON.stringify(got)}, not ${JSON.stringify(want)}`);
-const DAYS = ["12/18", "12/19", "12/20", "12/21", "12/22", "12/23", "12/24"];
+const DAYS = ["2026-12-18", "2026-12-19", "2026-12-20", "2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24"];
 const lines = (values) => [...draw(spark(DAYS, values, "x")).querySelectorAll("polyline")].map((l) => l.getAttribute("points").split(" ").map((p) => p.split(",").map(Number)));
 
 check("seven known days are one line, 0 at the bottom and the highest day on top", () =>
@@ -70,7 +75,7 @@ check("a day without data is a dash, a quiet day is 0", () => {
     same([...table.querySelectorAll("td")].map((b) => b.textContent), ["—", "0", "1", "2", "4", "3", "8"]) || (table.querySelector("th b") ? "a name became HTML" : "");
 });
 
-const bucket = (label, created, done, covered = true, future = false) => ({ label, created, done, covered, future });
+const bucket = (label, created, done, covered = true, future = false) => ({ label, tick: `${label}.`, created, done, covered, future });
 check("trend: a known 0 has an empty bar, no data has a dash, the future has nothing", () => {
   const box = draw(trendBars([bucket("a", null, null, false), bucket("b", 0, 4), bucket("c", null, null, false, true)]));
   const cells = [...box.querySelectorAll(".bars>div")];
@@ -82,7 +87,7 @@ check("trend: no bucket with data says 資料不足", () => same(draw(trendBars(
 check("trend: 31 days keep every bar and label only some", () => {
   const box = draw(trendBars(Array.from({ length: 31 }, (_, i) => bucket(`12/${i + 1}`, i, 1))));
   const labels = [...box.querySelectorAll("small")].filter((s) => s.textContent.trim());
-  return same([box.querySelectorAll("i").length, labels.length], [62, 11]);
+  return same([box.querySelectorAll("i").length, labels.length, labels[0].textContent], [62, 11, "12/1."]); // the short form
 });
 
 const fails = results.filter((r) => r.bad);

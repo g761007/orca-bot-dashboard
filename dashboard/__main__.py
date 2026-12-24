@@ -27,7 +27,8 @@ def keep_private(db):
         except FileNotFoundError:
             pass
         except OSError as e:
-            log("改不了 %s 的權限（%s），其他帳號可能讀得到" % (os.path.basename(p), e.strerror))
+            log("The rights of %s could not be changed (%s); other accounts may be able to read it" % (
+                os.path.basename(p), e.strerror))
 
 
 def main(argv=None):
@@ -42,9 +43,9 @@ def main(argv=None):
     keep_private(args.db)
 
     if args.command in ("sync", "start"):
-        log("同步中（只讀 Orca CLI）…")
+        log("Syncing (only reads from the Orca CLI)…")
         ok, err = sync.run_sync(args.db, log=log)
-        log("同步完成" if ok else "同步失敗：%s" % err)
+        log("Sync done" if ok else "Sync failed: %s" % err)
         if args.command == "sync":
             return 0 if ok else 1
     server.serve(args.db, args.port, log=log)

@@ -239,7 +239,7 @@ class WallApiTest(unittest.TestCase):
     def test_broken_file_is_reported_and_shows_no_lanes(self):
         self.write("[專案]\nAlpha\n")
         w, v = json.loads(self.get("/api/wall")), json.loads(self.get("/api/view"))
-        self.assertIn("第 2 行", w["project_error"])
+        self.assertEqual(w["project_error"], {"code": "ini_syntax", "line": 2, "text": "Alpha"})
         self.assertNotIn("lanes", w)
         self.assertEqual(v["project_error"], w["project_error"])
         self.assertEqual(v["counts"]["waiting"], 1)  # the rest of the overview still works

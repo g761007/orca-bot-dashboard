@@ -7,11 +7,14 @@ import configparser
 import os
 import re
 
+from .messages import Problem
 from .privacy import mask_text, mask_title, pr_ref_parts
 from .text import clean_title
 
 DEFAULT_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "projects.ini")
-SECTION = "專案"
+SECTIONS = ("專案", "projects")  # either one
+# The group of items without a project. It is part of addresses (/project?name=未分類), so it stays
+# the same in every language; the pages show a translated name for it.
 UNCATEGORIZED = "未分類"
 
 # Text before the first colon; "https://..." is a URL, not a prefix.
@@ -22,8 +25,8 @@ _JOINERS_RE = re.compile(_JOINER + "*", re.I)
 _CONTINUES_RE = re.compile(_JOINER + r"|[的のはがをにでへも]|から|まで|['’]s\b|(?:or|of|for|in|on|to|with|vs|is|are|has)\b", re.I)
 
 
-class ProjectFileError(Exception):
-    """projects.ini cannot be used; the message is shown to the owner as is."""
+class ProjectFileError(Problem):
+    """projects.ini cannot be used."""
 
 
 def _name_pattern(name):
@@ -90,42 +93,46 @@ class ProjectMap:
 def parse(text):
     lines = text.splitlines()
 
-    def at(lineno, why):
-        return ProjectFileError("第 %d 行「%s」%s" % (lineno, lines[lineno - 1].strip()[:40], why))
+    def at(lineno, code):
+        return ProjectFileError(code, line=lineno, text=lines[lineno - 1].strip()[:40])
 
     for i, line in enumerate(lines, 1):
         # configparser would silently join an indented line to the one above it.
         if line[:1].isspace() and line.strip() and not line.strip().startswith("#"):
-            raise at(i, "開頭有多餘的空格，請刪掉行首的空格")
+            raise at(i, "ini_indent")
     cp = configparser.ConfigParser(delimiters=("=",), comment_prefixes=("#",), inline_comment_prefixes=("#",),
                                    interpolation=None, default_section="")
     cp.optionxform = str
     try:
         cp.read_string(text)
     except configparser.MissingSectionHeaderError as e:
-        raise at(e.lineno, "前面少了 [%s] 這一行" % SECTION)
+        raise at(e.lineno, "ini_no_section")
     except configparser.ParsingError as e:
-        raise at(e.errors[0][0], "看不懂，每行要寫成「專案名稱 = 別名, 別名」，等號用半形 =")
+        raise at(e.errors[0][0], "ini_syntax")
     except (configparser.DuplicateOptionError, configparser.DuplicateSectionError) as e:
-        raise at(e.lineno, "重複了，同一個名稱只能寫一次")
-    if cp.sections() != [SECTION]:
-        raise ProjectFileError("段落名稱只能有一個 [%s]，現在是：%s" % (
-            SECTION, "、".join("[%s]" % s for s in cp.sections()) or "沒有"))
+        raise at(e.lineno, "ini_repeated")
+    found = cp.sections()
+    if not found:
+        raise ProjectFileError("ini_nothing")
+    if set(found) == set(SECTIONS):  # which one counts would be a guess
+        raise ProjectFileError("ini_both")
+    if len(found) > 1 or found[0] not in SECTIONS:
+        raise ProjectFileError("ini_section", found=["[%s]" % s for s in found])
 
     projects, seen = {}, {}
-    for name, value in cp.items(SECTION):
+    for name, value in cp.items(found[0]):
         aliases = [a.strip() for a in re.split(r"[,，、]", value) if a.strip()]
         for alias in [name, *aliases]:
             if len(alias) < 2:
-                raise ProjectFileError("「%s」這一行的「%s」太短，每個名稱至少要 2 個字" % (name, alias))
+                raise ProjectFileError("ini_short", name=name, alias=alias)
             if alias == UNCATEGORIZED:
-                raise ProjectFileError("「%s」是保留的名稱，不能拿來當專案或別名" % UNCATEGORIZED)
+                raise ProjectFileError("ini_reserved", alias=alias)
             if alias.lower() in seen:
-                raise ProjectFileError("「%s」重複了，同時寫在「%s」和「%s」" % (alias, seen[alias.lower()], name))
+                raise ProjectFileError("ini_two_projects", alias=alias, first=seen[alias.lower()], second=name)
             seen[alias.lower()] = name
         projects[name] = aliases
     if not projects:
-        raise ProjectFileError("[%s] 底下沒有任何專案" % SECTION)
+        raise ProjectFileError("ini_empty", section=found[0])
     return ProjectMap(projects)
 
 
@@ -136,6 +143,6 @@ def load(path=DEFAULT_PATH):
     except FileNotFoundError:
         return ProjectMap({})  # no names: projects come from the PR repo, else 未分類
     except UnicodeDecodeError:
-        raise ProjectFileError("檔案不是 UTF-8 編碼，請用 UTF-8 重新存檔")
+        raise ProjectFileError("ini_encoding")
     except OSError as e:
-        raise ProjectFileError("檔案打不開（%s）" % e.strerror)
+        raise ProjectFileError("ini_unreadable", reason=e.strerror)

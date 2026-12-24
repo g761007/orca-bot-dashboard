@@ -77,7 +77,7 @@ class FakeCli:
     def bots(self):
         if "bots" in self.fail:
             from dashboard.orca_cli import OrcaError
-            raise OrcaError("orca bot list 失敗（exit 1）")
+            raise OrcaError("orca_failed", command="bot list", exit=1)
         return list(BOTS)
 
     def chats(self, bot):
@@ -97,5 +97,5 @@ class FakeCli:
     def inbox(self):
         if "inbox" in self.fail:
             from dashboard.orca_cli import OrcaError
-            raise OrcaError("orca orchestration inbox 失敗（exit 1）")
+            raise OrcaError("orca_failed", command="orchestration inbox", exit=1)
         return self.messages

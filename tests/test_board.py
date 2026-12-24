@@ -219,7 +219,7 @@ class BoardApiTest(unittest.TestCase):
     def test_broken_projects_file(self):
         self.write("[專案]\nAlpha\n")
         b = json.loads(self.get("/api/board", name="Alpha"))
-        self.assertIn("第 2 行", b["project_error"])
+        self.assertEqual(b["project_error"], {"code": "ini_syntax", "line": 2, "text": "Alpha"})
         self.assertNotIn("columns", b)
 
 

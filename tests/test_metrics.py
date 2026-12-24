@@ -105,6 +105,19 @@ class LocalZoneTest(unittest.TestCase):
             p = build_view(data, utc(2026, 12, 17), kind, day)["period"]
             self.assertEqual((p["start"], p["end"]), (start, end), (kind, day))
 
+    def test_the_dates_for_the_page_are_days_of_the_calendar(self):
+        use_zone(self, "America/New_York")
+        data = {"bots": [], "events": {}, "messages": [], "syncs": [], "items": []}
+        for kind, day, trend, first, last, buckets in (
+            ("day", date(2025, 11, 2), "period", "2025-11-02", "2025-11-02", ["2025-10-27", "2025-11-02"]),
+            ("week", date(2025, 12, 31), "weeks8", "2025-12-29", "2026-01-04", ["2025-11-10", "2025-12-29"]),
+            ("month", date(2024, 2, 9), "months6", "2024-02-01", "2024-02-29", ["2023-09-01", "2024-02-01"]),
+        ):
+            v = build_view(data, utc(2026, 12, 17), kind, day, trend)
+            self.assertEqual((v["period"]["first"], v["period"]["last"]), (first, last))
+            dates = [b["date"] for b in v["trend"]["buckets"]]
+            self.assertEqual([dates[0], dates[-1]], buckets)
+
     def test_days_before_keeps_the_time_on_the_clock(self):
         use_zone(self, "America/New_York")
         self.assertEqual(metrics.days_before_ms(utc(2025, 3, 11, 16) + 7, 7), utc(2025, 3, 4, 17) + 7)

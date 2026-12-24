@@ -1,16 +1,13 @@
 "use strict";
 // Renders /api/view. All filtering, sorting and paging of the list is local.
 
-const STATUS = { // the colours are in tokens.css, as .st-<name>
-  needs_you: { label: "待你處理", icon: "!" },
-  waiting: { label: "等待中", icon: "Ⅱ" },
-  in_progress: { label: "進行中", icon: "▶\uFE0E" },
-  planned: { label: "已規劃", icon: "◇" },
-  done: { label: "已完成", icon: "✓" },
-  canceled: { label: "已取消", icon: "×" },
-  closed: { label: "結案", icon: "✓" }, // done or canceled
-  unknown: { label: "未知", icon: "?" },
+const STATUS_ICON = { // the colours are in tokens.css, as .st-<name>, and the names in words/
+  needs_you: "!", waiting: "Ⅱ", in_progress: "▶\uFE0E", planned: "◇", done: "✓", canceled: "×",
+  closed: "✓", // done or canceled
+  unknown: "?",
 };
+const knownStatus = (s) => (Object.hasOwn(STATUS_ICON, s) ? s : "unknown");
+const statusName = (s) => t(`status.${knownStatus(s)}`);
 const PRIORITY = ["needs_you", "waiting", "in_progress", "planned"]; // what needs the owner first
 const CLOSED = ["done", "canceled"];
 const MATRIX = [...PRIORITY, ...CLOSED];
@@ -22,60 +19,59 @@ const state = {
   sort: { key: "last_activity_at", dir: 1 }, page: 0, projAll: false,
   tab: tabFromPath(), wall: null, wallBot: "", wallClosed: "7",
   boardProject: projectFromUrl(), board: null,
-  unread: false, // the last load failed, so the page shows an older answer
+  unread: null, // what was wrong with the last load, so the page shows an older answer
+  syncing: false,
   zone: undefined, // the server's time zone; undefined means the browser's own
 };
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
-const parts = (ms) => {
-  const o = {};
-  for (const p of new Intl.DateTimeFormat("en-US", { timeZone: state.zone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(ms))) o[p.type] = p.value;
-  return o;
-};
 function knownZone(name) {
   try { new Intl.DateTimeFormat("en-US", { timeZone: name }); return name; } catch (e) { return undefined; }
 }
-const fmtDate = (ms) => { if (ms == null) return "未知"; const p = parts(ms); return `${p.month}/${p.day}`; };
-const fmtDateTime = (ms) => { if (ms == null) return "未知"; const p = parts(ms); return `${p.month}/${p.day} ${p.hour}:${p.minute}`; };
+const fmtDate = (ms) => (ms == null ? t("common.unknown") : moment(ms, "date", state.zone));
+const fmtDateTime = (ms) => (ms == null ? t("common.unknown") : moment(ms, "time", state.zone));
 function fmtDur(ms) {
-  if (ms == null) return "未知";
+  if (ms == null) return t("common.unknown");
   const m = Math.max(0, Math.floor(ms / 60000));
-  if (m < 60) return `${m} 分鐘`;
+  if (m < 60) return duration(m, "minute");
   const h = Math.floor(m / 60);
-  if (h < 24) return `${h} 小時`;
-  return `${Math.floor(h / 24)} 天`;
+  return h < 24 ? duration(h, "hour") : duration(Math.floor(h / 24), "day");
 }
 const isClosed = (item) => CLOSED.includes(item.status);
-const sinceText = (item) => (item.since == null ? "時間未知" : `${isClosed(item) ? "結案" : `${STATUS[item.status].label}，從`} ${fmtDateTime(item.since)}`);
+const sinceText = (item) => (item.since == null ? t("common.time_unknown")
+  : t(isClosed(item) ? "card.closed" : "card.since", { status: statusName(item.status), time: fmtDateTime(item.since) }));
+const ageText = (item, now) => (item.since == null ? t("common.time_unknown") : fmtDur(now - item.since));
 
 // ---------------------------------------------------------------- shared pieces
-const botTag = (b, size = 20) => `<span class="bot">${face(b, size)}${b === NO_BOT ? `<span class="unknown">${NO_BOT}</span>` : esc(b)}</span>`;
-const pill = (s) => { const st = STATUS[s] || STATUS.unknown; return `<span class="pill st-${STATUS[s] ? s : "unknown"}"><i aria-hidden="true">${st.icon}</i>${st.label}</span>`; };
+const projectNames = (item) => item.projects.map(projectHtml).join(tHtml("common.names"));
+const botName = (b) => (b === NO_BOT ? esc(t("common.unknown")) : own(b));
+const botTag = (b, size = 20) => `<span class="bot">${face(b, size)}${b === NO_BOT ? `<span class="unknown">${botName(b)}</span>` : botName(b)}</span>`;
+const pill = (s) => `<span class="pill st-${knownStatus(s)}"><i aria-hidden="true">${STATUS_ICON[knownStatus(s)]}</i>${esc(statusName(s))}</span>`;
 const prLink = (p) => `<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" title="${esc(p.ref)}">PR #${esc(p.ref.split("#")[1])} ↗</a>`;
 
 // The title of a card is the button. Its ::after covers the card, so a click anywhere
-// opens the item, while links stay outside the button and work on their own.
+// opens the item, while links stay outside the button and work on their own. The text is from outside.
 const openButton = (number, fk, text, tip) =>
-  `<button class="open" data-item="${number}" data-fk="${esc(fk)}" title="${esc(tip)}">${esc(text)}</button>`;
+  `<button class="open" lang="${textLanguage(text)}" data-item="${number}" data-fk="${esc(fk)}" title="${esc(tip)}">${esc(ownText(text))}</button>`;
 
 // item needs number, bot, status and since. sub and by are HTML and already escaped.
 function ticket(item, { fk, now, text, tip, sub = "", by = [], size = 28, decision = false }) {
-  const age = item.since == null ? "時間未知" : fmtDur(now - item.since);
   return `<article class="ticket st-${item.status}${isClosed(item) ? " closed" : ""}${decision ? " decision" : ""}">` +
-    `<span class="portrait">${face(item.bot, size)}${item.status === "needs_you" ? '<em aria-hidden="true">!</em>' : ""}</span>${item.status === "canceled" ? '<span class="state">已取消</span>' : ""}` +
+    `<span class="portrait">${face(item.bot, size)}${item.status === "needs_you" ? '<em aria-hidden="true">!</em>' : ""}</span>${item.status === "canceled" ? `<span class="state">${esc(statusName("canceled"))}</span>` : ""}` +
     `<div class="desc">${openButton(item.number, fk, text, `${tip}\n${sinceText(item)}`)}` +
     `${sub ? `<span class="sub">${sub}</span>` : ""}<span class="by">${by.join(" · ")}</span></div>` +
-    `<span class="clock${item.overdue ? " warn" : ""}">${item.overdue ? "⚠\uFE0E " : ""}${age}${decision ? ' <b aria-hidden="true">↗</b>' : ""}</span></article>`;
+    `<span class="clock${item.overdue ? " warn" : ""}">${item.overdue ? "⚠\uFE0E " : ""}${esc(ageText(item, now))}${decision ? ' <b aria-hidden="true">↗</b>' : ""}</span></article>`;
 }
 
 // One number per status, with the last seven days behind it.
 function counters(numbers, week, action) {
   return [...PRIORITY, "closed"].map((s) => {
-    const label = `近七日每天${s === "closed" ? "結案" : `進入「${STATUS[s].label}」`}的件數`;
-    const inner = `${pill(s)}<strong>${numbers[s]}</strong>${spark(week.days, week.entered[s], label)}`;
-    if (!action) return `<div class="counter st-${s}" title="${label}">${inner}</div>`;
-    return `<button class="counter st-${s}" data-act="${action(s)}" data-fk="counter|${s}" title="${label}" aria-label="${esc(`${STATUS[s].label} ${numbers[s]} 件，篩選工作清單。${label}：${daysText(week.days, week.entered[s])}`)}">${inner}</button>`;
+    const label = s === "closed" ? t("counter.closed") : t("counter.entered", { status: statusName(s) });
+    const inner = `${pill(s)}<strong>${number(numbers[s])}</strong>${spark(week.days, week.entered[s], label)}`;
+    if (!action) return `<div class="counter st-${s}" title="${esc(label)}">${inner}</div>`;
+    const spoken = t("counter.filter", { status: statusName(s), n: numbers[s], chart: chartText(label, week.days, week.entered[s]) });
+    return `<button class="counter st-${s}" data-act="${action(s)}" data-fk="counter|${s}" title="${esc(label)}" aria-label="${esc(spoken)}">${inner}</button>`;
   }).join("");
 }
 
@@ -107,11 +103,11 @@ const firstSync = () => !!state.view && !state.view.sync.last_ok_at && !state.vi
 
 // ---------------------------------------------------------------- data
 // Every answer of the server comes through here. An error status, or nothing within 20
-// seconds, is a failure. A database that cannot be read sends its own message.
+// seconds, is a failure. The server may say what is wrong, as in problemText().
 async function getJson(url) {
   const res = await fetch(url, { signal: AbortSignal.timeout(20000) });
   const body = await res.json();
-  if (!res.ok) throw new Error(res.status === 503 ? body.error : "");
+  if (!res.ok) throw Object.assign(new Error(), { problem: body.error });
   return body;
 }
 
@@ -120,25 +116,26 @@ async function loadView() {
   const mine = ++viewRequests;
   const q = new URLSearchParams({ period: state.kind, trend: state.trend });
   if (state.anchor) q.set("anchor", state.anchor);
-  let view, message;
+  let view, problem;
   try {
     [view] = await Promise.all([getJson(`/api/view?${q}`), state.tab === "wall" ? fetchWall() : state.tab === "board" ? fetchBoard() : null]);
   } catch (e) {
-    message = e.name === "Error" && e.message;
+    problem = e.problem;
   }
   if (mine !== viewRequests) return; // a newer choice is on its way; this answer is late
-  // Without a week the pages are new and the service is not: it was not restarted.
-  if (!view?.week) return loadFailed(message || "讀不到資料。服務可能沒在執行，或還是舊版，重新啟動服務後再重新整理。");
+  // Without the first day the pages are new and the service is not: it was not restarted.
+  if (!view?.period?.first) return loadFailed(problem?.code ? problem : {});
   state.view = view;
   if (view.period.is_current) state.anchor = null; // so that an open tab follows today
   state.zone = knownZone(state.view.zone);
-  state.unread = false;
+  state.unread = null;
+  state.syncing = view.sync.syncing;
   assignFaces(state.view.bots);
   redraw(render);
   loadPictures(state.view.pictures).then((news) => {
     if (!news) return;
     redraw(render);
-    if (dialog.open) $("itemface").innerHTML = face(itemBot, 36); // opened by its address, before the pictures
+    if (dialog.open) $("itemface").innerHTML = face(shownItem.row.bot, 36); // opened by its address, before the pictures
   });
 }
 
@@ -165,19 +162,23 @@ function keepPlace() {
 }
 
 // What is on the page stays; it is older, not wrong.
-function loadFailed(message) {
-  state.unread = true;
-  redraw(() => {
-    if (state.tab !== "overview" && !state[state.tab]) $(state.tab).innerHTML = ""; // no longer 正在載入…
-    if (state.view) renderSyncLine(false); else $("syncline").textContent = "";
-    setBanner("banner", esc(message), "error");
-    if (state.view && state.tab === "overview") keepFocus(renderPriority);
-  });
+function loadFailed(problem) {
+  state.unread = problem;
+  state.syncing = false;
+  redraw(renderFailure);
+}
+
+function renderFailure() {
+  if (state.tab !== "overview" && !state[state.tab]) $(state.tab).innerHTML = ""; // it does not load any more
+  renderSyncLine();
+  setBanner("banner", esc(state.unread.code ? problemText(state.unread) : t("sync.unreadable")), "error");
+  if (state.view && state.tab === "overview") keepFocus(renderPriority);
 }
 
 async function syncNow() {
   try { await fetch("/api/sync", { method: "POST" }); } catch (e) { return; }
-  renderSyncLine(true);
+  state.syncing = true;
+  renderSyncLine();
   const poll = async () => {
     let syncing = false;
     try { syncing = (await getJson("/api/status")).syncing; } catch (e) { /* loadView says what is wrong */ }
@@ -189,19 +190,15 @@ async function syncNow() {
 // ---------------------------------------------------------------- render
 function render() {
   const v = state.view;
-  renderSyncLine(v.sync.syncing);
-  if (v.project_error) {
-    setBanner("projectbanner", `專案對照檔 projects.ini 有問題：${esc(v.project_error)}。修好並存檔後重新整理頁面；在那之前總覽的項目都先歸「未分類」，專案牆和專案看板不顯示。`, "error");
-  } else {
-    setBanner("projectbanner", v.project_file_missing
-      ? "專案目前依 PR 的 repo 名稱分組，沒有 PR 的歸「未分類」。要自訂名稱，把 projects.example.ini 複製成 projects.ini 再修改，存檔後重新整理頁面。" : "", "quiet");
-  }
+  renderSyncLine();
+  if (v.project_error) setBanner("projectbanner", tHtml("projects.problem", { reason: problemText(v.project_error) }), "error");
+  else setBanner("projectbanner", v.project_file_missing ? tHtml("projects.missing") : "", "quiet");
   if (state.tab === "wall") return renderWall();
   if (state.tab === "board") return renderBoard();
   $("overview").hidden = firstSync();
   $("periodkind").value = state.kind;
   $("trendmode").value = state.trend;
-  $("periodlabel").textContent = v.period.label;
+  $("periodlabel").textContent = periodText(v.period);
   $("next").disabled = !v.period.next;
   keepFocus(() => {
     renderPriority();
@@ -216,59 +213,64 @@ function render() {
   });
 }
 
-function renderSyncLine(syncing) {
+const periodText = (p) => (p.kind === "week" ? calendarWeek(p.first, p.last) : calendar(p.first, p.kind === "day" ? "full_day" : "full_month"));
+
+function renderSyncLine() {
   const s = state.view?.sync;
   const el = $("syncline");
-  if (!s) return;
-  el.textContent = (s.last_ok_at ? `最後同步 ${fmtDateTime(s.last_ok_at)}` : "等待首次同步") + (syncing ? " · 同步中…" : "");
-  el.title = "時間都是這台電腦的本機時間";
+  if (!s) { el.textContent = state.unread ? "" : t("sync.loading"); return; }
+  el.textContent = [s.last_ok_at ? t("sync.last", { time: fmtDateTime(s.last_ok_at) }) : t("sync.waiting"), ...(state.syncing ? [t("sync.running")] : [])].join(" · ");
+  el.title = t("sync.zone");
   el.classList.toggle("stale", !!s.last_error);
   if (s.last_error) {
-    setBanner("banner", `最近一次同步失敗（${fmtDateTime(s.last_attempt_at)}）：${esc(s.last_error)}。` +
-      (s.last_ok_at ? `仍顯示 ${fmtDateTime(s.last_ok_at)} 最後一次成功同步的資料，可能已過期。` : "還沒有成功同步過的資料。"), "error");
-  } else setBanner("banner", firstSync() ? "首次同步完成後，工作會出現在這裡。" : "", "info");
+    const reason = [].concat(s.last_error).map(problemText).join(t("common.clauses"));
+    setBanner("banner", tHtml(s.last_ok_at ? "sync.failed" : "sync.failed_first", { time: fmtDateTime(s.last_attempt_at), reason, last: fmtDateTime(s.last_ok_at) }), "error");
+  } else setBanner("banner", firstSync() ? tHtml("sync.first") : "", "info");
 }
 
 // What needs the owner: the questions as they were asked, then the longest waits.
 function renderPriority() {
   const v = state.view, items = new Map(v.items.map((r) => [r.number, r]));
   // Only a new answer about a good sync may speak of now.
-  const none = !v.sync.last_ok_at ? "還不知道有沒有" : v.sync.last_error || state.unread ? "最後一次同步時沒有" : "現在沒有";
-  const group = (status, { sign, title, count, card, what }) => {
+  const none = !v.sync.last_ok_at ? "none_known" : v.sync.last_error || state.unread ? "none_then" : "none_now";
+  const group = (status, { sign, title, nothing, first, all, card }) => {
     const rows = v.priority[status], total = v.counts[status];
-    if (!total) return `<p class="nothing">${none}${what}。</p>`;
-    return `<article class="group ${status}"><h2><i class="sign st-${status}" aria-hidden="true">${sign}</i>${title}<small>${count(rows.length, total)}</small></h2>` +
+    if (!total) return `<p class="nothing">${tHtml(nothing[none])}</p>`;
+    return `<article class="group ${status}"><h2><i class="sign st-${status}" aria-hidden="true">${sign}</i>${tHtml(title)}<small>${tHtml(total > rows.length ? first : all, { shown: rows.length, n: total })}</small></h2>` +
       rows.map((p) => {
         const r = items.get(p.number);
         return ticket({ number: r.number, bot: r.bot, status, since: r.status_since, overdue: p.overdue }, {
-          fk: `priority|${r.number}`, now: v.now, tip: `#${r.number} ${r.title}`, size: 36, decision: true, ...card(p, [esc(r.bot), esc(r.project)]),
+          fk: `priority|${r.number}`, now: v.now, tip: `#${r.number} ${ownText(r.title)}`, size: 36, decision: true, ...card(p, [botName(r.bot), projectNames(r)]),
         });
       }).join("") +
-      (total > rows.length ? `<button class="btn" data-act="oldest:${status}" data-fk="all|${status}">查看全部 →</button>` : "") + "</article>";
+      (total > rows.length ? `<button class="btn" data-act="oldest:${status}" data-fk="all|${status}">${tHtml("wait.see_all")}</button>` : "") + "</article>";
   };
   $("priority").innerHTML = group("needs_you", {
-    sign: "!", title: "等你決定", what: "等你決定的事",
-    count: (shown, total) => (total > shown ? `前 ${shown} 件 · 共 ${total} 件` : `共 ${total} 件`),
-    card: (p, by) => ({ text: p.question || p.title, by: p.questions > 1 ? [...by, `共 ${p.questions} 題`] : by }),
+    sign: "!", title: "decide.title", first: "decide.first", all: "decide.all",
+    nothing: { none_now: "decide.none_now", none_then: "decide.none_then", none_known: "decide.none_known" },
+    card: (p, by) => ({ text: p.question || p.title, by: p.questions > 1 ? [...by, tHtml("decide.questions", { n: p.questions })] : by }),
   }) + group("waiting", {
-    sign: "Ⅱ", title: "等待最久", what: "等待中的工作",
-    count: (shown, total) => (total > shown ? `前 ${shown} 件 · 等待中共 ${total} 件` : `等待中共 ${total} 件`),
-    card: (p, by) => ({ text: p.title, by, sub: esc(p.note || noWaitingNote(p.note)) }),
+    sign: "Ⅱ", title: "wait.title", first: "wait.first", all: "wait.all",
+    nothing: { none_now: "wait.none_now", none_then: "wait.none_then", none_known: "wait.none_known" },
+    card: (p, by) => ({ text: p.title, by, sub: waitingReason(p.note) }),
   });
 }
 
 function renderCounts() {
   const c = state.view.counts, p = state.view.period;
   $("counters").innerHTML = counters({ ...c, closed: c.done + c.canceled }, state.view.week, (s) => (s === "closed" ? "cond:closed" : `oldest:${s}`));
-  const link = (label, n, action) => (n ? `<button class="link" data-act="${action}" data-fk="${action}">${label} ${n}</button>` : `${label} 0`);
-  $("periodline").innerHTML = `${p.is_current ? "本期" : esc(p.label)}　${link("新增", c.created, "cond:created")}　${link("已完成", c.done, "cond:closed:done")}　${link("已取消", c.canceled, "cond:closed:canceled")}` +
-    `　·　未結案以最後同步為準${c.unknown_open ? `，另有 ${c.unknown_open} 件狀態無法辨識` : ""}`;
+  const link = (key, n, action) => safeHtml(n ? `<button class="link" data-act="${action}" data-fk="${action}">${tHtml(key, { n })}</button>` : tHtml(key, { n }));
+  $("periodline").innerHTML = tHtml(c.unknown_open ? "period.line_unknown" : "period.line", {
+    period: p.is_current ? t("period.current") : periodText(p), n: c.unknown_open,
+    created: link("period.created", c.created, "cond:created"), done: link("period.done", c.done, "cond:closed:done"),
+    canceled: link("period.canceled", c.canceled, "cond:closed:canceled"),
+  });
 }
 
 function renderActivity() {
   const { days, activity } = state.view.week, bots = state.view.bots;
   const totals = days.map((_, i) => (!bots.length || bots.some((b) => activity[b][i] == null) ? null : bots.reduce((n, b) => n + activity[b][i], 0)));
-  $("actsub").textContent = `Bot 的狀態異動與留言 · ${days[0]} – ${days.at(-1)}`;
+  $("actsub").textContent = t("activity.about", { from: calendar(days[0], "day"), to: calendar(days.at(-1), "day") });
   $("heat").innerHTML = heatStrip(days, totals);
   $("roster").innerHTML = bots.map((b) => `<span role="img" aria-label="${esc(b)}" title="${esc(b)}">${face(b)}</span>`).join("");
   $("acttable").innerHTML = heatTable(days, bots, activity);
@@ -276,31 +278,31 @@ function renderActivity() {
 
 function renderNotices() {
   const { undelivered: u, stalled: s } = state.view.attention, hours = s.days * 24;
-  $("noticeline").textContent = `訊息未送達 ${u.count} 則　·　逾 ${hours} 小時無活動 ${s.count} 件`;
+  $("noticeline").textContent = t("notice.line", { messages: t("notice.messages", { n: u.count }), quiet: t("notice.quiet", { hours, n: s.count }) });
   $("notices").innerHTML = (u.count
-    ? `<ul>${u.rows.map((r) => `<li>${botTag(r.bot)} <small>${fmtDateTime(r.created_at)}　${esc(r.type || "類型未知")}</small></li>`).join("")}</ul>` +
-      "<small>以則計，不算入項目數。只列最近一次同步時 Orca 仍保留的訊息；是排隊中還是送達失敗，資料裡分不出來。</small>"
-    : "<small>最近一次同步時沒有未送達的訊息。</small>") +
-    (s.count ? `<p><button class="btn" data-act="cond:stalled" data-fk="cond:stalled">在清單看這 ${s.count} 件 →</button> <small>最久 ${fmtDur(s.max_age)}沒有活動</small></p>` : "");
+    ? `<ul>${u.rows.map((r) => `<li>${botTag(r.bot)} <small>${esc(fmtDateTime(r.created_at))}&emsp;${esc(r.type || t("notice.type_unknown"))}</small></li>`).join("")}</ul>` +
+      `<small>${tHtml("notice.about")}</small>`
+    : `<small>${tHtml("notice.none")}</small>`) +
+    (s.count ? `<p><button class="btn" data-act="cond:stalled" data-fk="cond:stalled">${tHtml("notice.show", { n: s.count })}</button> <small>${tHtml("notice.oldest", { time: fmtDur(s.max_age) })}</small></p>` : "");
 }
 
 function renderFilters() {
-  const v = state.view, plain = (names) => names.map((n) => [n, n]);
-  const projects = [...new Set(v.items.flatMap((r) => r.projects))].sort((a, b) => (a === "未分類") - (b === "未分類") || a.localeCompare(b));
+  const v = state.view;
+  const projects = [...new Set(v.items.flatMap((r) => r.projects))].sort((a, b) => (a === NO_PROJECT) - (b === NO_PROJECT) || a.localeCompare(b));
   if (!projects.includes(state.project)) state.project = ""; // renamed or removed in projects.ini
-  fillSelect("fbot", [["", "全部 Bot"], ...plain(v.bots)], state.bot);
-  fillSelect("fproject", [["", "全部專案"], ...plain(projects)], state.project);
-  fillSelect("fstatus", [["open", "未結案"], ["all", "全部狀態"], ...MATRIX.map((s) => [s, STATUS[s].label])], state.status);
+  fillSelect("fbot", [["", t("filter.all_bots")], ...v.bots.map((b) => [b, b])], state.bot);
+  fillSelect("fproject", [["", t("filter.all_projects")], ...projects.map((p) => [p, projectName(p)])], state.project);
+  fillSelect("fstatus", [["open", t("filter.open")], ["all", t("filter.all_statuses")], ...MATRIX.map((s) => [s, statusName(s)])], state.status);
   const chip = $("condchip");
   chip.hidden = !state.cond;
-  if (state.cond) chip.innerHTML = `${esc(condLabel(state.cond))}<button class="link" data-act="uncond" data-fk="uncond" aria-label="移除條件">×</button>`;
+  if (state.cond) chip.innerHTML = `${esc(condLabel(state.cond))}<button class="link" data-act="uncond" data-fk="uncond" aria-label="${tHtml("filter.remove")}">×</button>`;
 }
 
 function condLabel(c) {
-  const p = state.view.period.label;
-  if (c.type === "created") return `${p} 新增`;
-  if (c.type === "closed") return `${p} ${STATUS[c.status || "closed"].label}`;
-  return `逾 ${state.view.attention.stalled.days * 24} 小時無活動`;
+  const period = periodText(state.view.period);
+  if (c.type === "created") return t("filter.created", { period });
+  if (c.type === "closed") return t("filter.ended", { period, status: statusName(c.status || "closed") });
+  return t("filter.quiet", { hours: state.view.attention.stalled.days * 24 });
 }
 
 function filtered() {
@@ -336,25 +338,25 @@ function renderList() {
   const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   state.page = Math.min(state.page, pages - 1);
   const slice = rows.slice(state.page * PAGE_SIZE, (state.page + 1) * PAGE_SIZE);
-  $("listcount").textContent = rows.length;
+  $("listcount").textContent = number(rows.length);
   for (const b of document.querySelectorAll("[data-sort]")) {
     const on = b.dataset.sort === state.sort.key, up = state.sort.dir > 0;
     b.querySelector("i").textContent = on ? (up ? "↑" : "↓") : "";
     b.closest("th").setAttribute("aria-sort", on ? (up ? "ascending" : "descending") : "none");
   }
   $("listtable").hidden = !slice.length;
-  $("listempty").innerHTML = slice.length ? "" : feedback(6, "沒有符合篩選的工作", "", '<button class="btn" data-act="clear" data-fk="list|clear">清除篩選</button>');
+  $("listempty").innerHTML = slice.length ? "" : feedback(6, tHtml("list.empty"), "", `<button class="btn" data-act="clear" data-fk="list|clear">${tHtml("common.clear")}</button>`);
   $("rows").innerHTML = slice.map((r) => {
-    const dur = r.open ? (r.status_since == null ? "未知" : fmtDur(now - r.status_since))
-      : (r.closed_at == null ? "結案時間未知" : `結案 ${fmtDate(r.closed_at)}`);
+    const dur = r.open ? fmtDur(r.status_since == null ? null : now - r.status_since)
+      : r.closed_at == null ? t("list.closed_unknown") : t("list.closed", { date: fmtDate(r.closed_at) });
     const fk = `list|${r.number}`;
-    return `<tr><td>${pill(r.status)}</td><td class="title">${openButton(r.number, fk, r.title, `#${r.number} ${r.title}`)}</td><td>${botTag(r.bot)}</td><td class="project">${esc(r.project)}</td>` +
-      `<td data-label="建立">${fmtDate(r.created_at)}</td><td data-label="最後活動">${fmtDateTime(r.last_activity_at)}</td><td>${dur}</td><td class="prs">${r.prs.map(prLink).join(" ") || '<span class="none">—</span>'}</td></tr>`;
+    return `<tr><td>${pill(r.status)}</td><td class="title">${openButton(r.number, fk, r.title, `#${r.number} ${ownText(r.title)}`)}</td><td>${botTag(r.bot)}</td><td class="project">${projectNames(r)}</td>` +
+      `<td data-label="${tHtml("list.created")}">${esc(fmtDate(r.created_at))}</td><td data-label="${tHtml("list.activity")}">${esc(fmtDateTime(r.last_activity_at))}</td><td>${esc(dur)}</td><td class="prs">${r.prs.map(prLink).join(" ") || '<span class="none">—</span>'}</td></tr>`;
   }).join("");
   const from = rows.length ? state.page * PAGE_SIZE + 1 : 0, to = Math.min(rows.length, (state.page + 1) * PAGE_SIZE);
-  const page = (n, label, off) => `<button class="btn" data-page="${n}" data-fk="page|${label}"${off ? " disabled" : ""}>${label}</button>`;
-  $("pages").innerHTML = `${page(state.page - 1, "上一頁", state.page === 0)}${page(state.page + 1, "下一頁", state.page >= pages - 1)}` +
-    `<small>${from}–${to}，共 ${rows.length} 件 · 第 ${state.page + 1}／${pages} 頁</small>`;
+  const page = (n, name, key, off) => `<button class="btn" data-page="${n}" data-fk="page|${name}"${off ? " disabled" : ""}>${tHtml(key)}</button>`;
+  $("pages").innerHTML = page(state.page - 1, "previous", "list.previous", state.page === 0) + page(state.page + 1, "next", "list.next", state.page >= pages - 1) +
+    `<small>${tHtml("list.range", { from, to, n: rows.length, page: state.page + 1, pages })}</small>`;
 }
 
 function renderMatrix(id, data, key) {
@@ -362,36 +364,39 @@ function renderMatrix(id, data, key) {
   let shown = data;
   if (key === "project" && data.length > LIMIT && !state.projAll) {
     shown = data.slice(0, LIMIT);
-    const other = data.find((m) => m.name === "未分類");
-    if (other && !shown.includes(other)) shown.push(other); // keep 未分類 visible
+    const other = data.find((m) => m.name === NO_PROJECT);
+    if (other && !shown.includes(other)) shown.push(other); // keep it visible
   }
+  const label = (m) => (key === "bot" ? m.name : projectName(m.name));
   const cell = (m, s) => {
     const n = m.cells[s];
     if (!n) return '<td><span class="none">—</span></td>';
-    return `<td><button class="link" data-act="cell:${key}:${s}" data-name="${esc(m.name)}" data-fk="${esc(`cell|${key}|${s}|${m.name}`)}" aria-label="${esc(m.name)} ${STATUS[s].label} ${n} 件，篩選工作清單">${n}</button></td>`;
+    return `<td><button class="link" data-act="cell:${key}:${s}" data-name="${esc(m.name)}" data-fk="${esc(`cell|${key}|${s}|${m.name}`)}" aria-label="${tHtml("matrix.filter", { name: label(m), status: statusName(s), n })}">${number(n)}</button></td>`;
   };
-  $(id).innerHTML = `<caption>已完成和已取消只算${v.period.is_current ? "本期" : ` ${esc(v.period.label)}`}</caption>` +
-    `<thead><tr><th scope="col">名稱</th>${MATRIX.map((s) => `<th scope="col">${STATUS[s].label}</th>`).join("")}</tr></thead><tbody>` +
-    shown.map((m) => `<tr><th scope="row">${key === "bot" ? botTag(m.name) : esc(m.name)}</th>${MATRIX.map((s) => cell(m, s)).join("")}</tr>`).join("") +
-    (data.length ? "" : `<tr><td colspan="7">目前與本期沒有項目</td></tr>`) + "</tbody>";
+  $(id).innerHTML = `<caption>${v.period.is_current ? tHtml("matrix.note_current") : tHtml("matrix.note", { period: periodText(v.period) })}</caption>` +
+    `<thead><tr><th scope="col">${tHtml("matrix.name")}</th>${MATRIX.map((s) => `<th scope="col">${esc(statusName(s))}</th>`).join("")}</tr></thead><tbody>` +
+    shown.map((m) => `<tr><th scope="row">${key === "bot" ? botTag(m.name) : projectHtml(m.name)}</th>${MATRIX.map((s) => cell(m, s)).join("")}</tr>`).join("") +
+    (data.length ? "" : `<tr><td colspan="7">${tHtml("matrix.empty")}</td></tr>`) + "</tbody>";
   if (key === "project") {
-    $("projmore").innerHTML = data.length > LIMIT ? `<button class="more" data-act="projects" data-fk="projects" aria-expanded="${state.projAll}">${state.projAll ? "收合" : `顯示全部 ${data.length} 個專案`}</button>` : "";
+    $("projmore").innerHTML = data.length > LIMIT ? `<button class="more" data-act="projects" data-fk="projects" aria-expanded="${state.projAll}">${state.projAll ? tHtml("common.less") : tHtml("matrix.all_projects", { n: data.length })}</button>` : "";
   }
 }
 
 function renderTrend() {
   const { trend, bots } = state.view;
   const total = (o) => Object.values(o).reduce((a, b) => a + b, 0);
-  const label = (b) => (state.trend === "months6" ? `${b.label.split("/")[1]} 月` : b.label);
-  const buckets = trend.buckets.map((b) => ({ ...b, label: label(b), created: b.covered ? total(b.opened) : null, done: b.covered ? total(b.closed) : null }));
-  const range = { months6: "近 6 個月", weeks8: "近 8 週（週一起）", period: state.kind === "day" ? "近 7 天" : `${buckets[0].label} – ${buckets.at(-1).label}` }[state.trend];
-  $("trendsub").textContent = `${range} · 左柱新增，右柱結案（含取消）`;
+  const months = state.trend === "months6";
+  const buckets = trend.buckets.map((b) => ({ ...b, label: calendar(b.date, months ? "month" : "day"), tick: calendar(b.date, months ? "month" : "tick"),
+    created: b.covered ? total(b.opened) : null, done: b.covered ? total(b.closed) : null }));
+  const range = months ? t("trend.months") : state.trend === "weeks8" ? t("trend.weeks_from_monday")
+    : state.kind === "day" ? t("trend.week") : t("trend.range", { from: buckets[0].label, to: buckets.at(-1).label });
+  $("trendsub").textContent = t("trend.about", { range });
   $("chart").innerHTML = trendBars(buckets);
   const past = buckets.filter((b) => !b.future);
-  $("trendtable").innerHTML = `<table class="matrix"><thead><tr><th scope="col">期間</th><th scope="col">新增</th><th scope="col">結案</th>${bots.map((n) => `<th scope="col">${esc(n)}</th>`).join("")}</tr></thead><tbody>` +
+  $("trendtable").innerHTML = `<table class="matrix"><thead><tr><th scope="col">${tHtml("trend.period")}</th><th scope="col">${tHtml("trend.created")}</th><th scope="col">${esc(statusName("closed"))}</th>${bots.map((n) => `<th scope="col">${own(n)}</th>`).join("")}</tr></thead><tbody>` +
     past.map((b) => `<tr><th scope="row">${esc(b.label)}</th>` + (b.covered
-      ? `<td>${b.created}</td><td>${b.done}</td>${bots.map((n) => `<td>${b.opened[n] || 0}／${b.closed[n] || 0}</td>`).join("")}</tr>`
-      : `<td colspan="${bots.length + 2}">無資料</td></tr>`)).join("") + "</tbody></table><small>Bot 欄是「新增／結案」。</small>";
+      ? `<td>${number(b.created)}</td><td>${number(b.done)}</td>${bots.map((n) => `<td>${tHtml("trend.pair", { created: b.opened[n] || 0, closed: b.closed[n] || 0 })}</td>`).join("")}</tr>`
+      : `<td colspan="${bots.length + 2}">${tHtml("chart.no_data")}</td></tr>`)).join("") + `</tbody></table><small>${tHtml("trend.pair_note")}</small>`;
 }
 
 // ---------------------------------------------------------------- actions
@@ -451,10 +456,9 @@ for (const [id, key] of [["fbot", "bot"], ["fproject", "project"], ["fstatus", "
 
 // ---------------------------------------------------------------- item detail
 // Item text is untrusted: everything below is built with DOM nodes and
-// textContent; the only HTML strings are face(), pill() and the escaped projectLink().
+// textContent; the only HTML strings are face(), pill() and the escaped botName() and projectLink().
 // Item text goes through renderMarkdown() (static/markdown.js), which also
 // builds DOM nodes only; richText() is the plain-text fallback.
-const GONE = "Orca 已不保留";
 const SAFE_URL = /^https?:\/\/[^\s<>"']+$/i;
 const URL_IN_TEXT = /https?:\/\/[^\s<>"'（）「」，。]+/gi;
 const dialog = $("item");
@@ -488,12 +492,23 @@ function plainText(text) {
 }
 
 function richText(text) {
-  try { return renderMarkdown(text); } catch (e) { return plainText(text); }
+  let box;
+  try { box = renderMarkdown(ownText(text)); } catch (e) { box = plainText(ownText(text)); }
+  box.lang = textLanguage(text);
+  return box;
 }
 
-const missing = (label) => node("div", "unknown", label);
-const textOr = (t, synced) => (t == null ? missing(synced ? GONE : "尚未同步內容") : t === "" ? missing("（未填寫）") : richText(t));
-const statusLabel = (s) => (STATUS[s] || STATUS.unknown).label;
+// The words of outside on their own, such as a name.
+function ownNode(tag, cls, text) {
+  const n = node(tag, cls, ownText(text));
+  n.lang = textLanguage(text);
+  return n;
+}
+
+const missing = (key) => node("div", "unknown", t(key));
+const absent = (synced) => missing(synced ? "item.gone" : "item.not_synced");
+const textOr = (text, synced) => (text == null ? absent(synced) : text === "" ? missing("item.not_filled_in") : richText(text));
+const authorNode = (tag, e) => (e.actor_kind === "owner" ? node(tag, null, t("item.owner")) : e.author ? ownNode(tag, null, e.author) : node(tag, null, t("common.unknown")));
 
 function section(title, ...children) {
   const sec = node("section");
@@ -505,74 +520,87 @@ function renderItemBody(c) {
   const body = $("itembody");
   body.replaceChildren();
   const synced = !!c.content_synced;
-  if (!synced) body.append(node("p", "hint", "這個項目的內容還沒同步，下次同步完成後會顯示。"));
-  body.append(section("說明", textOr(c.description, synced)), section("完成條件", textOr(c.done_means, synced)));
+  if (!synced) body.append(node("p", "hint", t("item.later")));
+  body.append(section(t("item.description"), textOr(c.description, synced)), section(t("item.done_means"), textOr(c.done_means, synced)));
 
   let links;
-  if (c.links == null) links = missing(synced ? GONE : "尚未同步內容");
-  else if (!c.links.length) links = missing("無");
+  if (c.links == null) links = absent(synced);
+  else if (!c.links.length) links = missing("item.no_links");
   else {
     links = node("ul", "links");
     for (const l of c.links) {
       const li = node("li");
-      li.append(node("span", "kind", l.kind === "pr" ? "PR" : l.kind || "連結"), extLink(l.url, l.label));
+      const link = extLink(l.url, ownText(l.label));
+      link.lang = textLanguage(l.label);
+      li.append(node("span", "kind", l.kind === "pr" ? "PR" : l.kind || t("item.link")), link);
       if (l.state) li.append(node("small", null, l.state));
       links.append(li);
     }
   }
-  body.append(section("連結", links));
+  body.append(section(t("item.links"), links));
 
   const evs = c.events || [];
   const partial = evs.length && evs[0].kind !== "made";
   const hist = evs.filter((e) => e.kind === "made" || e.kind === "status");
   const tl = node("ol", "timeline");
-  if (partial) tl.append(node("li", "unknown", `較早的事件${GONE}`));
+  if (partial) tl.append(node("li", "unknown", t("item.earlier_gone")));
   for (const e of hist) {
     const li = node("li");
-    const what = e.kind === "made" ? `建立（${statusLabel(e.to_status)}）` : `${statusLabel(e.from_status)} → ${statusLabel(e.to_status)}`;
-    li.append(node("time", null, fmtDateTime(e.at)), node("b", null, what), node("small", null, e.author || "未知"));
+    const what = e.kind === "made" ? t("item.made", { status: statusName(e.to_status) }) : t("item.changed", { from: statusName(e.from_status), to: statusName(e.to_status) });
+    li.append(node("time", null, fmtDateTime(e.at)), node("b", null, what), authorNode("small", e));
     if (e.text) li.append(richText(e.text));
     tl.append(li);
   }
-  body.append(section("狀態歷史", hist.length || partial ? tl : missing(synced ? GONE : "尚未同步內容")));
+  body.append(section(t("item.history"), hist.length || partial ? tl : absent(synced)));
 
   const comments = evs.filter((e) => e.kind === "commented");
   const cl = node("ol", "comments");
   for (const e of comments) {
     const li = node("li");
     const head = node("div", "who");
-    head.append(node("b", null, e.author || "未知"), node("time", null, fmtDateTime(e.at)));
-    li.append(head, e.text == null ? missing(GONE) : richText(e.text));
+    head.append(authorNode("b", e), node("time", null, fmtDateTime(e.at)));
+    li.append(head, e.text == null ? missing("item.gone") : richText(e.text));
     cl.append(li);
   }
-  body.append(section(`留言（${comments.length}）`, comments.length ? cl : missing(partial ? `沒有留言，或${GONE}` : "沒有留言")));
+  body.append(section(t("item.comments", { n: comments.length }), comments.length ? cl : missing(partial ? "item.comments_gone" : "item.no_comments")));
 }
 
-let itemRequests = 0, itemBot = "";
+// The window as it is: the row of the list, and the content once it is here, or that it failed.
+let itemRequests = 0, shownItem = null;
 async function openItem(n) {
-  const r = state.view?.items.find((x) => x.number === n);
-  if (!r) return;
+  const row = state.view?.items.find((x) => x.number === n);
+  if (!row) return;
   const mine = ++itemRequests;
   if (!dialog.open) { lastFocus = document.activeElement; dialog.showModal(); }
   history.replaceState(null, "", `#item-${n}`);
-  $("itemnum").textContent = `#${n}`;
-  itemBot = r.bot;
-  $("itemface").innerHTML = face(itemBot, 36);
-  $("itemstatus").innerHTML = pill(r.status);
-  $("itemtitle").textContent = r.title;
-  const closed = r.closed_at == null ? (r.open ? "—" : "未知") : fmtDateTime(r.closed_at);
-  const projects = state.view.project_error ? esc(r.project) : r.projects.map((p) => projectLink(p, `dialog|${p}`)).join("、");
-  $("itemmeta").innerHTML = `${esc(r.bot)} · ${projects}<br><small>建立 ${fmtDateTime(r.created_at)}　·　結案 ${closed}</small>`;
-  $("itembody").replaceChildren(node("div", "unknown", "載入中…"));
+  shownItem = { row, content: null, failed: false };
+  renderItem();
   $("itemclose").focus();
   $("itemreading").scrollTop = 0;
-  const wanted = () => mine === itemRequests && dialog.open; // no other item was opened meanwhile
-  try {
-    const c = await getJson(`/api/item/${n}`);
-    if (wanted()) renderItemBody(c);
-  } catch (e) {
-    if (wanted()) $("itembody").replaceChildren(node("p", "warn", "無法載入項目內容。"));
-  }
+  const news = {};
+  try { news.content = await getJson(`/api/item/${n}`); } catch (e) { news.failed = true; }
+  if (mine !== itemRequests || !dialog.open) return; // another item was opened meanwhile
+  Object.assign(shownItem, news);
+  renderItemContent();
+}
+
+function renderItem() {
+  const { row: r } = shownItem;
+  $("itemnum").textContent = `#${r.number}`;
+  $("itemface").innerHTML = face(r.bot, 36);
+  $("itemstatus").innerHTML = pill(r.status);
+  $("itemtitle").textContent = ownText(r.title);
+  $("itemtitle").lang = textLanguage(r.title);
+  const closed = r.closed_at == null && r.open ? "—" : fmtDateTime(r.closed_at);
+  const projects = state.view.project_error ? projectNames(r) : r.projects.map((p) => projectLink(p, `dialog|${p}`)).join(tHtml("common.names"));
+  $("itemmeta").innerHTML = `${botName(r.bot)} · ${projects}<br><small>${tHtml("item.dates", { created: fmtDateTime(r.created_at), closed })}</small>`;
+  renderItemContent();
+}
+
+function renderItemContent() {
+  const { content, failed } = shownItem;
+  if (content) renderItemBody(content);
+  else $("itembody").replaceChildren(failed ? node("p", "warn", t("item.unreadable")) : missing("item.loading"));
 }
 
 for (const id of ["itemclose", "itemdone"]) $(id).onclick = () => dialog.close();
@@ -588,8 +616,10 @@ function openFromHash() {
 }
 window.addEventListener("hashchange", openFromHash);
 
+applyWords();
 applyTheme();
 $("theme").onclick = switchTheme;
+renderSyncLine();
 showPane();
 loadView().then(() => { openFromHash(); syncNow(); });
 setInterval(() => { if (!document.hidden) loadView(); }, 60000);

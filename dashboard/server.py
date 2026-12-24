@@ -10,6 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 from . import avatars, board, metrics, priority, projects, store, sync, wall
+from .messages import Problem
 
 HOST = "127.0.0.1"
 STATIC_DIR = os.path.realpath(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static"))
@@ -24,7 +25,6 @@ SECURITY_HEADERS = (
     ("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
      "img-src data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"),
 )
-DB_UNREADABLE = "資料庫暫時讀不到，可能正被別的程式使用。頁面每分鐘會自動再試一次。"
 
 
 def _parse_query(qs):
@@ -52,11 +52,11 @@ def _parse_wall_query(qs):
 
 
 def _load_project_map(path):
-    """(map, None), or (None, message) when projects.ini cannot be used."""
+    """(map, None), or (None, problem) when projects.ini cannot be used."""
     try:
         return projects.load(path), None
     except projects.ProjectFileError as e:
-        return None, str(e)
+        return None, e
 
 
 def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH):
@@ -93,12 +93,15 @@ def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH):
 
         def _refused(self):
             if not self._host_ok():
-                self._send(403, {"error": "forbidden host"})
+                self._fail(403, "other_host")
             elif self._from_other_site():
-                self._send(403, {"error": "forbidden origin"})
+                self._fail(403, "other_site")
             else:
                 return False
             return True
+
+        def _fail(self, status, code):
+            self._send(status, {"error": Problem(code).data()})
 
         def _send(self, code, body, ctype="application/json; charset=utf-8"):
             if isinstance(body, (dict, list)):
@@ -116,8 +119,8 @@ def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH):
             try:
                 self._answer_get()
             except sqlite3.Error as e:  # locked, deleted or damaged; the page shows the message
-                log("讀不到資料庫：%s" % e)
-                self._send(503, {"error": DB_UNREADABLE})
+                log("The database cannot be read: %s" % e)
+                self._fail(503, "db_not_read")
 
         def _answer_get(self):
             if self._refused():
@@ -137,14 +140,14 @@ def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH):
                 view["sync"]["syncing"] = sync.is_syncing()
                 view["pictures"] = avatars.available(avatars_path, view["bots"])
                 view["zone"] = metrics.local_zone()
-                view["project_error"] = project_error
+                view["project_error"] = project_error and project_error.data()
                 view["project_file_missing"] = bool(project_map) and not project_map.names
                 return self._send(200, view)
             if url.path in ("/api/wall", "/api/board"):
                 closed, bot = _parse_wall_query(url.query)
                 project_map, project_error = _load_project_map(projects_path)
                 if project_error:  # nothing rather than wrong lanes
-                    return self._send(200, {"project_error": project_error, "closed": closed, "bot": bot})
+                    return self._send(200, {"project_error": project_error.data(), "closed": closed, "bot": bot})
                 conn = store.connect_readonly(db_path)
                 try:
                     data, now = store.load_all(conn), sync.now_ms()
@@ -159,14 +162,14 @@ def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH):
             if url.path.startswith("/api/item/"):
                 num = url.path[len("/api/item/"):]
                 if not (num.isascii() and num.isdigit() and len(num) <= 18):  # what SQLite can hold
-                    return self._send(404, {"error": "not found"})
+                    return self._fail(404, "not_found")
                 conn = store.connect_readonly(db_path)
                 try:
                     content = store.load_item_content(conn, int(num))
                 finally:
                     conn.close()
                 if content is None:
-                    return self._send(404, {"error": "not found"})
+                    return self._fail(404, "not_found")
                 return self._send(200, content)
             if url.path == "/api/avatar":  # a query, so that any bot name works
                 name = (parse_qs(url.query).get("name") or [""])[0]
@@ -176,7 +179,7 @@ def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH):
                 finally:
                     conn.close()
                 if picture is None:
-                    return self._send(404, {"error": "not found"})
+                    return self._fail(404, "not_found")
                 return self._send(200, picture[1], picture[0])
             if url.path == "/api/status":
                 return self._send(200, {"syncing": sync.is_syncing()})
@@ -185,7 +188,7 @@ def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH):
                 name = name[len("static/"):]
             path = os.path.realpath(os.path.join(STATIC_DIR, name))
             if not path.startswith(STATIC_DIR + os.sep) or not os.path.isfile(path):
-                return self._send(404, {"error": "not found"})
+                return self._fail(404, "not_found")
             with open(path, "rb") as f:
                 body = f.read()
             ctype = mimetypes.guess_type(path)[0] or "application/octet-stream"
@@ -198,7 +201,7 @@ def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH):
                 return
             if urlparse(self.path).path == "/api/sync":
                 return self._send(202, {"state": start_background_sync()})
-            return self._send(404, {"error": "not found"})
+            return self._fail(404, "not_found")
 
     return Handler
 
@@ -226,24 +229,25 @@ def pick_port(preferred):
 def periodic_sync(db_path, log, stop):
     while not stop.wait(SYNC_INTERVAL_S):
         ok, err = sync.run_sync(db_path, log=log)
-        log("定時同步：%s" % ("成功" if ok else "失敗：%s" % err))
+        log("Sync every 15 minutes: %s" % ("done" if ok else "failed: %s" % err))
 
 
 def serve(db_path, port=None, log=print):
     project_map, project_error = _load_project_map(projects.DEFAULT_PATH)
     if project_error:
-        log("專案對照檔 projects.ini 有問題：%s（修好存檔後重新整理頁面即可，不用重啟）" % project_error)
+        log("There is a problem in projects.ini: %s. Fix it and reload the page; no restart is needed." % project_error)
     elif not project_map.names:
-        log("沒有專案對照檔，專案先依 PR 的 repo 名稱判斷。要自訂名稱：cp projects.example.ini projects.ini 再修改")
+        log("No projects.ini: projects are named after the repository of the pull request. "
+            "To use your own names: cp projects.example.ini projects.ini, then edit it.")
     try:
         store.connect(db_path, log=log).close()  # requests only read, so the tables have to be there
     except sqlite3.Error as e:
-        log("資料庫暫時打不開：%s。能用的時候會自動繼續" % e)
+        log("The database cannot be opened right now: %s. The dashboard goes on as soon as it can." % e)
     port = pick_port(port)
     httpd = Server((HOST, port), make_handler(db_path, log))
     stop = threading.Event()
     threading.Thread(target=periodic_sync, args=(db_path, log, stop), daemon=True).start()
-    log("Dashboard: http://%s:%d/  （pid %d，Ctrl+C 停止）" % (HOST, port, os.getpid()))
+    log("Dashboard: http://%s:%d/  (pid %d, stop with Ctrl+C)" % (HOST, port, os.getpid()))
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
