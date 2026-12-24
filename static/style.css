@@ -172,7 +172,7 @@ a[target]{white-space:nowrap}
 .pair{display:grid;grid-template-columns:1fr 1fr;align-items:start;gap:14px}
 #priority{align-items:stretch;gap:var(--s4) 18px;margin-bottom:var(--s4)}
 .group{padding:var(--s4);border-radius:var(--r);background:var(--subtle)}
-.group.needs_you{background:var(--decide)}
+.group.needs_you:has(.ticket){background:var(--decide)}
 .group h2{display:flex;align-items:center;gap:10px;font-size:21px}
 .group h2 small{margin-left:21px}
 .sign{width:31px;height:31px;font-size:18px}

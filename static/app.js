@@ -46,6 +46,7 @@ function fmtDur(ms) {
   return `${Math.floor(h / 24)} 天`;
 }
 const isClosed = (item) => CLOSED.includes(item.status);
+const sinceText = (item) => (item.since == null ? "時間未知" : `${isClosed(item) ? "結案" : `${STATUS[item.status].label}，從`} ${fmtDateTime(item.since)}`);
 
 // ---------------------------------------------------------------- shared pieces
 const botTag = (b, size = 20) => `<span class="bot">${face(b, size)}${b === NO_BOT ? `<span class="unknown">${NO_BOT}</span>` : esc(b)}</span>`;
@@ -60,12 +61,11 @@ const openButton = (number, fk, text, tip, before = "") =>
 // item needs number, bot, status and since. sub and by are HTML and already escaped.
 function ticket(item, { fk, now, text, tip, sub = "", by = [], size = 28, decision = false }) {
   const age = item.since == null ? "時間未知" : fmtDur(now - item.since);
-  const when = item.since == null ? "" : ` title="${isClosed(item) ? "結案" : "從"} ${fmtDateTime(item.since)}"`;
   return `<article class="ticket st-${item.status}${isClosed(item) ? " closed" : ""}${decision ? " decision" : ""}">` +
     `<span class="portrait">${face(item.bot, size)}${item.status === "needs_you" ? '<em aria-hidden="true">!</em>' : ""}</span>` +
-    `<div class="desc">${openButton(item.number, fk, text, tip, item.status === "canceled" ? "<small>已取消 · </small>" : "")}` +
+    `<div class="desc">${openButton(item.number, fk, text, `${tip}\n${sinceText(item)}`, item.status === "canceled" ? "<small>已取消 · </small>" : "")}` +
     `${sub ? `<span class="sub">${sub}</span>` : ""}<span class="by">${by.join(" · ")}</span></div>` +
-    `<span class="clock${item.overdue ? " warn" : ""}"${when}>${item.overdue ? "⚠\uFE0E " : ""}${age}${decision ? ' <b aria-hidden="true">↗</b>' : ""}</span></article>`;
+    `<span class="clock${item.overdue ? " warn" : ""}">${item.overdue ? "⚠\uFE0E " : ""}${age}${decision ? ' <b aria-hidden="true">↗</b>' : ""}</span></article>`;
 }
 
 // One number per status, with the last seven days behind it.
@@ -109,7 +109,9 @@ async function loadView() {
   const q = new URLSearchParams({ period: state.kind, trend: state.trend });
   if (state.anchor) q.set("anchor", state.anchor);
   const [res] = await Promise.all([fetch(`/api/view?${q}`), state.tab === "wall" ? fetchWall() : state.tab === "board" ? fetchBoard() : null]);
-  state.view = await res.json();
+  const view = await res.json();
+  if (!view.week) throw new Error("an older server"); // the pages are new, the service was not restarted
+  state.view = view;
   state.anchor = state.view.period.anchor;
   state.zone = knownZone(state.view.zone);
   assignFaces(state.view.bots);
@@ -522,5 +524,5 @@ window.addEventListener("hashchange", openFromHash);
 applyTheme();
 $("theme").onclick = switchTheme;
 showPane();
-loadView().then(() => { openFromHash(); syncNow(); }, () => setBanner("banner", "連不到本機服務。啟動服務後重新整理頁面。", "error"));
+loadView().then(() => { openFromHash(); syncNow(); }, () => setBanner("banner", "讀不到資料。服務可能沒在執行，或還是舊版，重新啟動服務後再重新整理。", "error"));
 setInterval(() => { if (!document.hidden) loadView(); }, 60000);

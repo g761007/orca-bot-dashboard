@@ -41,9 +41,9 @@ function boardNote(card, now) {
 function boardCard(card, now) {
   const fk = `board|${card.number}`;
   const links = [...alsoIn(card, fk), ...card.prs.map(prLink)].join("　");
-  const updated = card.updated_at == null ? "" : ` title="最近更新 ${fmtDateTime(card.updated_at)}"`;
-  return `<article class="work st-${card.status}"><div class="workhead">${face(card.bot)}<b>${esc(card.bot)}</b><small class="push"${updated}>${card.since == null ? "時間未知" : fmtDur(now - card.since)}</small></div>` +
-    `${openButton(card.number, fk, card.title, `#${card.number} ${card.full_title}`)}${boardNote(card, now)}${links ? `<p class="links">${links}</p>` : ""}</article>`;
+  const tip = `#${card.number} ${card.full_title}\n${sinceText(card)}${card.updated_at == null ? "" : `\n最近更新 ${fmtDateTime(card.updated_at)}`}`;
+  return `<article class="work st-${card.status}"><div class="workhead">${face(card.bot)}<b>${esc(card.bot)}</b><small class="push">${card.since == null ? "時間未知" : fmtDur(now - card.since)}</small></div>` +
+    `${openButton(card.number, fk, card.title, tip)}${boardNote(card, now)}${links ? `<p class="links">${links}</p>` : ""}</article>`;
 }
 
 function boardColumn(col, b) {

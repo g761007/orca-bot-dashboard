@@ -4,7 +4,10 @@
 
 English · [繁體中文](README.zh-TW.md)
 
-![Overview: open items, what needs attention, and the list of items](docs/screenshots/overview.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png">
+  <img src="docs/screenshots/overview.png" alt="Overview: questions for you, the longest waits, one counter per status and the last seven days">
+</picture>
 
 It collects the work items of every Orca bot on your computer into one list and shows what waits for you, what has stalled, and what was finished. It only reads from Orca, and the data stays on your computer.
 
@@ -12,6 +15,7 @@ It collects the work items of every Orca bot on your computer into one list and 
 
 - The interface is in **Traditional Chinese only** for now. This page gives the labels you need.
 - Days, weeks, months and all times follow the **time zone of your computer**.
+- **Light and dark**: the pages follow your system. The round button at the top right changes to the other theme.
 - Tested with **Orca 1.4.321** on macOS. Other systems were not tested.
 
 ## Requirements
@@ -64,20 +68,28 @@ The labels you will see: 已規劃 planned, 進行中 in progress, 等待中 wai
 
 ### Overview (總覽), `/`
 
-- **Open items** always show the last successful sync. The **period** (日 day, 週 week, 月 month) only changes what was created, done and canceled, and the chart.
-- **需要注意 (needs attention)** lists items that wait for you, open items without any activity for 72 hours, and messages that were not delivered at the last sync.
-- Click a number to filter the list. Click an item to read its description, definition of done, links, status history and comments. `#item-<number>` in the address opens that item directly.
+- **等你決定 (you decide)** shows the questions your bots asked you, longest waiting first. **等待最久 (longest waits)** shows the three items that wait longest, and for what.
+- One counter per status shows how many items there are now. The line beside it shows how many entered that status on each of the last seven days.
+- **近七日活動 (last seven days)** counts the status changes and comments of your bots per day, in total and per bot.
+- Below are messages that were not delivered at the last sync, open items without any activity for 72 hours, items per project and per bot, and created and closed items over time.
+- Open items always show the last successful sync. The **period** (日 day, 週 week, 月 month) only changes what was created, done and canceled, and the trend.
+- Click a number to filter the list at the bottom. Click an item to read its description, definition of done, links, status history and comments. `#item-<number>` in the address opens that item directly.
+- The charts never guess: a day without complete data is a gap or a dash (—), not 0. That is the case before your first item, after the last successful sync, and where Orca had already removed something before the dashboard saw it.
 - Text is shown with a safe subset of Markdown. HTML stays plain text, and only `http://` and `https://` addresses become links.
 - "未知" (unknown) means the data is not enough to tell. Nothing is estimated.
 - Work without an item is not counted.
 
 ### Project wall (專案牆), `/wall`
 
-![Project wall: one row per project, one column per status](docs/screenshots/wall.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/wall-dark.png">
+  <img src="docs/screenshots/wall.png" alt="Project wall: one row per project, one column per status">
+</picture>
 
 - One row per project, one column per status. Projects with items that need you come first.
-- A waiting item shows what it waits for, and a red mark after more than 24 hours.
+- A waiting item shows what it waits for, and a red ⚠ after more than 24 hours.
 - Closed items show the last 7 days; you can choose 30 days or all.
+- The coloured bar under a project name divides its open items by status.
 - Projects without open items are at the bottom.
 - Click a project name to open its board. Click an item to read it.
 
@@ -89,7 +101,19 @@ Card titles on the wall and the board leave out the project name at the start an
 
 ### Bots
 
-Any bot name works. Twelve names have a fixed colour, and ten of them come first in a fixed order. Every other bot gets a colour computed from its name; the rest follow by name.
+Any bot name works. Ten names come first in a fixed order; the others follow by name. Every bot gets a face drawn from its name, and up to 12 bots have 12 different colours.
+
+To use your own pictures, put them into a folder `avatars/` beside `projects.ini`, with exactly the bot's name as the file name, and reload the page:
+
+```text
+avatars/Builder.png
+avatars/小幫手.webp
+```
+
+- PNG, JPEG and WebP work (`.png`, `.jpg`, `.jpeg`, `.webp`), up to 2 MB each. They are shown round, so square pictures look best.
+- A bot without a picture, or with one that cannot be read, keeps its drawn face. A name with a `/` cannot be a file name.
+- Links and subfolders are ignored, and only pictures of bots that Orca knows are shown.
+- `avatars/` is ignored by Git, so your pictures stay out of commits.
 
 ## Project mapping
 
@@ -122,11 +146,13 @@ Cedar =
 - **What is stored:** `data/dashboard.sqlite3` holds the bots' names, and for each item its title, description, definition of done, links, pull request references, status history with notes, and comments. For messages between bots it holds only sender, receiver, type and times, never the subject or the text. Images in comments are only counted. It also keeps the time and result of each sync.
 - **Kept on purpose:** nothing is deleted from this file, so items and comments stay readable here after Orca has removed them.
 - **Masked before storing:** home folder names in paths, UUIDs, Orca session and message ids, commit hashes, mail addresses and strings that look like tokens. This works by pattern and can miss something. Project names, repository names and everything else in the text are stored as they are.
+- **Your pictures:** files in `avatars/` are only read, never changed, copied or sent anywhere.
+- **In the browser:** only your choice of light or dark is kept, and only while it differs from your system.
 - **It stays on this computer:** the dashboard sends nothing over the network. It runs the local `orca` command with read commands only (`bot list`, `bot chats`, `bot item list`, `bot item show`, `orchestration inbox`), and the pages load nothing from other sites. Links to pull requests open GitHub when you click them.
 - **Who can open it:** it listens on `127.0.0.1` only, so other computers cannot reach it. There is no login: anyone who can use this computer while it runs can read the pages. The file is not encrypted.
 - **How to delete it:** stop the dashboard and delete the `data/` folder (or the file you chose with `DB`, together with the `-wal` and `-shm` files beside it). The next sync only brings back what Orca still has.
 
-`data/` is ignored by Git.
+`data/`, `projects.ini` and `avatars/` are ignored by Git.
 
 ## Tests
 
@@ -134,7 +160,9 @@ Cedar =
 make test
 ```
 
-The unit tests use invented data and never call the real `orca` command. Two more test pages run in a browser: open `tests/markdown.test.html` and `tests/bots.test.html`; each shows `PASS` or `FAIL` in its title. Clicking through the pages is not covered by automatic tests.
+The unit tests use invented data and never call the real `orca` command. Four more test pages run in a browser: open `tests/bots.test.html`, `tests/charts.test.html`, `tests/markdown.test.html` and `tests/theme.test.html`; each shows `PASS` or `FAIL` in its title. Clicking through the pages is not covered by automatic tests.
+
+How the pages are designed, and which file holds the colours: [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Troubleshooting
 
@@ -143,6 +171,7 @@ The unit tests use invented data and never call the real `orca` command. Two mor
 - **專案對照檔 projects.ini 有問題 (problem in projects.ini):** fix the line named in the message, save and reload.
 - **讀不到…的資料 (cannot read the data):** the dashboard is not running, or it was updated but not restarted. Restart it and reload.
 - **找不到專案 (project not found):** the project was renamed or removed in `projects.ini`. Open it again from the wall.
+- **A bot does not show my picture:** the file name must be exactly the bot's name, with the same capital letters, and the file a real PNG, JPEG or WebP of at most 2 MB. Reload the page after adding it.
 - **The port is taken:** choose another one with `make start PORT=<port>`.
 - **Start over:** stop the dashboard, delete `data/`, and run `make sync`. What Orca has already removed does not come back.
 
