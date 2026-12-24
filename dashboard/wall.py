@@ -56,7 +56,7 @@ def build_wall(data, now_ms, project_map, closed="7", bot=None):
     unknown_open = 0
     by_project = {}
     for it in data["items"]:
-        item_bot = it.get("bot")  # None: not known
+        item_bot = it.get("bot") or None  # None: not known
         if bot and item_bot != bot:
             continue
         evs = data["events"].get(it["number"], [])

@@ -252,6 +252,16 @@ class BuildViewTest(unittest.TestCase):
         self.assertEqual(a["undelivered"]["count"], 1)  # the pruned one is not current
         self.assertEqual(a["undelivered"]["rows"][0]["bot"], "Nexus")
 
+    def test_an_empty_bot_name_is_no_bot(self):
+        """The page has a word for a bot that is not known, and goes by None."""
+        for nobody in (None, ""):
+            data = dict(self.data, items=[dict(i, bot=nobody) for i in self.data["items"]],
+                        messages=[dict(m, from_bot=nobody) for m in self.data["messages"]])
+            v = build_view(data, self.now)
+            self.assertEqual({r["bot"] for r in v["items"]}, {None}, repr(nobody))
+            self.assertEqual([r["bot"] for r in v["attention"]["undelivered"]["rows"]], [None], repr(nobody))
+            self.assertEqual(v["bots"], list(metrics.DESIGN_BOT_ORDER))  # no bot without a name joins the team
+
     def test_future_anchor_clamped_and_trend_shapes(self):
         v = build_view(self.data, self.now, "month", date(2027, 3, 1))
         self.assertEqual(v["period"]["anchor"], "2026-12-17")

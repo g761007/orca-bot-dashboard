@@ -53,7 +53,7 @@ def build_board(data, now_ms, project_map, project, load_content, closed="7", bo
         for name in names:
             last = last_activity(it, data["events"].get(it["number"]))
             activity[name] = max(activity.get(name, 0), last or 0)
-        if project in names and it.get("status") not in ALL_STATUSES and (not bot or bot == it.get("bot")):
+        if project in names and it.get("status") not in ALL_STATUSES and (not bot or bot == (it.get("bot") or None)):
             unknown_open += 1
     board = {"now": now_ms, "project": project, "found": project in activity, "closed": closed, "bot": bot or "",
              # latest activity first; 未分類 is not a project, so it comes last

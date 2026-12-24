@@ -56,6 +56,13 @@ class ColumnTest(unittest.TestCase):
         few = build(items[:3])["columns"]["closed"]
         self.assertEqual((few["count"], few["more"]), (3, 0))
 
+    def test_an_empty_bot_name_is_no_bot(self):
+        for nobody in (None, ""):
+            items = [item(1, "waiting", bot=nobody), item(2, "waiting"), item(3, "paused", bot=nobody)]
+            b = build(items)
+            self.assertEqual({n: c["bot"] for n, c in cards(b, "waiting").items()}, {1: None, 2: "Nova"})
+            self.assertEqual((b["unknown_open"], build(items, bot="Nova")["unknown_open"]), (1, 0))
+
     def test_open_columns_are_never_folded(self):
         cell = build([item(n, "waiting") for n in range(1, 13)])["columns"]["waiting"]
         self.assertEqual((cell["count"], cell["more"]), (12, 0))

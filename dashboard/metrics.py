@@ -183,7 +183,7 @@ def week_charts(data, now_ms, bot=None, roster=()):
     def day_of(ms):
         return bisect_right(borders, ms) - 1 if ms is not None and borders[0] <= ms < borders[-1] else None
 
-    items = [i for i in data["items"] if not bot or i.get("bot") == bot]
+    items = [i for i in data["items"] if not bot or (i.get("bot") or None) == bot]
     entered = {s: [set() for _ in days] for s in OPEN_STATUSES + ("closed",)}
     activity = {name: [0] * len(days) for name in roster}
     for it in items:
@@ -268,7 +268,7 @@ def build_view(data, now_ms, kind="month", anchor=None, trend="period", project_
         rows.append({
             "number": it["number"],
             "title": mask_title(it.get("title")),
-            "bot": it.get("bot"),  # None: not known
+            "bot": it.get("bot") or None,  # None: not known
             "project": "、".join(projects),  # for sorting
             "projects": projects,
             "status": status if known else "unknown",
@@ -323,7 +323,7 @@ def build_view(data, now_ms, kind="month", anchor=None, trend="period", project_
                     "days": STALL_DAYS},
         "undelivered": {
             "count": len(undelivered),
-            "rows": [{"bot": m["from_bot"], "created_at": m["created_at"],
+            "rows": [{"bot": m["from_bot"] or None, "created_at": m["created_at"],
                       "type": m["type"]} for m in undelivered],
         },
     }
