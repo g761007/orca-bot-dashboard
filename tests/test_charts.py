@@ -4,6 +4,7 @@ import tempfile
 import unittest
 
 from dashboard import metrics, store
+from dashboard.board import build_board, question_to_owner
 from dashboard.metrics import DAY_MS, build_view, missing_items, week_charts
 from dashboard.priority import build_priority
 from dashboard.projects import ProjectMap
@@ -155,6 +156,42 @@ class KnownDaysTest(unittest.TestCase):
         self.assertEqual(len(loaded["syncs"]), 51)
         sync = build_view(loaded, NOW, project_map=PM)["sync"]
         self.assertEqual((sync["last_ok_at"], sync["last_error"]), (2000, "Orca 沒開"))
+
+
+class MissingTimeTest(unittest.TestCase):
+    """Orca may one day leave a time out. That is a gap, not an error page and not today."""
+
+    def test_no_event_without_a_time_breaks_a_page(self):
+        use_zone(self, "Asia/Taipei")
+        whole = [made(day(19)), moved(day(20), "planned", "needs_you"), comment(day(20)), moved(day(21), "needs_you", "done")]
+        for status in metrics.ALL_STATUSES:
+            for lost in ([0], [1], [2], [3], [1, 2], [0, 1, 2, 3]):
+                with self.subTest(status=status, lost=lost):
+                    evs = [dict(e, at=None) if n in lost else e for n, e in enumerate(whole)]
+                    evs.sort(key=lambda e: e["at"] or 0)  # SQLite puts a missing time first
+                    d = data([item(1, status, created=day(19), last_activity_at=None, updated_at=day(21))], {1: evs})
+                    view = build_view(d, NOW, project_map=PM)
+                    # Something happened on a day nobody knows, so no day since the item was made can say 0.
+                    self.assertEqual(view["week"]["entered"]["waiting"], [None] * 7)
+                    self.assertEqual(view["items"][0]["last_activity_at"], max([e["at"] for e in evs if e["at"]], default=day(21)))
+                    build_wall(d, NOW, PM, closed="all")
+                    content = {"description": None, "events": [dict(e, text="要嗎？") for e in evs]}
+                    build_priority(view, d, PM, lambda n: content)
+                    build_board(d, NOW, PM, "Alpha", lambda n: content, closed="all")
+
+    def test_items_without_times(self):
+        use_zone(self, "Asia/Taipei")
+        d = data([item(1, "planned", created=None, updated_at=None, last_activity_at=None), item(2, "done", created=None)],
+                 {1: [], 2: []})
+        view = build_view(d, NOW, project_map=PM)
+        self.assertEqual((view["counts"]["created"], view["counts"]["done"], view["counts"]["planned"]), (0, 0, 1))
+        self.assertFalse(any(b["covered"] for b in view["trend"]["buckets"]))
+        build_wall(d, NOW, PM)
+
+    def test_a_comment_without_a_time_is_not_taken_for_the_question(self):
+        content = {"description": None, "events": [
+            dict(comment(None), text="不是問題？"), dict(made(day(19)), text=None)]}
+        self.assertEqual(question_to_owner(content), (None, 0))
 
 
 class PriorityTest(unittest.TestCase):

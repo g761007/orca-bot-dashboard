@@ -110,8 +110,9 @@ def closed_at(item, events):
 
 def last_activity(item, events):
     """Latest event time; falls back to Orca's lastActivityAt, then updatedAt."""
-    if item.get("events_complete") and events:
-        return max(e["at"] for e in events if e.get("at") is not None)
+    times = [e["at"] for e in events or [] if e.get("at") is not None]
+    if item.get("events_complete") and times:
+        return max(times)
     return item.get("last_activity_at") or item.get("updated_at")
 
 

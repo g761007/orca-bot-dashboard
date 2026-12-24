@@ -26,7 +26,7 @@ def question_to_owner(content):
     """
     asked_at = next((e["at"] for e in reversed(content["events"]) if e["to_status"] == "needs_you"), None)
     for e in content["events"]:
-        if e["kind"] == "commented" and e["at"] == asked_at and e["text"]:
+        if e["kind"] == "commented" and asked_at is not None and e["at"] == asked_at and e["text"]:
             return owner_question(e["text"])
     return None, 0
 

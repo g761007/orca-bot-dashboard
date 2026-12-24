@@ -3,6 +3,7 @@ import json
 import mimetypes
 import os
 import socket
+import sqlite3
 import threading
 from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -13,6 +14,7 @@ from . import avatars, board, metrics, priority, projects, store, sync, wall
 HOST = "127.0.0.1"
 STATIC_DIR = os.path.realpath(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static"))
 SYNC_INTERVAL_S = 15 * 60
+DB_UNREADABLE = "資料庫暫時讀不到，可能正被別的程式使用。頁面每分鐘會自動再試一次。"
 
 
 def _parse_query(qs):
@@ -79,13 +81,20 @@ def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH):
             self.wfile.write(body)
 
         def do_GET(self):
+            try:
+                self._answer_get()
+            except sqlite3.Error as e:  # locked, deleted or damaged; the page shows the message
+                log("讀不到資料庫：%s" % e)
+                self._send(503, {"error": DB_UNREADABLE})
+
+        def _answer_get(self):
             if not self._host_ok():
                 return self._send(403, {"error": "forbidden host"})
             url = urlparse(self.path)
             if url.path == "/api/view":
                 kind, anchor, trend = _parse_query(url.query)
                 project_map, project_error = _load_project_map(projects_path)
-                conn = store.connect(db_path)
+                conn = store.connect_readonly(db_path)
                 try:
                     data = store.load_all(conn)
                     view = metrics.build_view(data, sync.now_ms(), kind, anchor, trend, project_map)
@@ -104,7 +113,7 @@ def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH):
                 project_map, project_error = _load_project_map(projects_path)
                 if project_error:  # nothing rather than wrong lanes
                     return self._send(200, {"project_error": project_error, "closed": closed, "bot": bot})
-                conn = store.connect(db_path)
+                conn = store.connect_readonly(db_path)
                 try:
                     data, now = store.load_all(conn), sync.now_ms()
                     if url.path == "/api/wall":
@@ -118,7 +127,7 @@ def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH):
                 num = url.path[len("/api/item/"):]
                 if not (num.isascii() and num.isdigit()):
                     return self._send(404, {"error": "not found"})
-                conn = store.connect(db_path)
+                conn = store.connect_readonly(db_path)
                 try:
                     content = store.load_item_content(conn, int(num))
                 finally:
@@ -128,7 +137,7 @@ def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH):
                 return self._send(200, content)
             if url.path == "/api/avatar":  # a query, so that any bot name works
                 name = (parse_qs(url.query).get("name") or [""])[0]
-                conn = store.connect(db_path)
+                conn = store.connect_readonly(db_path)
                 try:
                     picture = avatars.load(avatars_path, name) if store.is_bot(conn, name) else None
                 finally:
@@ -195,6 +204,10 @@ def serve(db_path, port=None, log=print):
         log("專案對照檔 projects.ini 有問題：%s（修好存檔後重新整理頁面即可，不用重啟）" % project_error)
     elif not project_map.names:
         log("沒有專案對照檔，專案先依 PR 的 repo 名稱判斷。要自訂名稱：cp projects.example.ini projects.ini 再修改")
+    try:
+        store.connect(db_path).close()  # requests only read, so the tables have to be there
+    except sqlite3.Error as e:
+        log("資料庫暫時打不開：%s。能用的時候會自動繼續" % e)
     port = pick_port(port)
     httpd = Server((HOST, port), make_handler(db_path, log))
     stop = threading.Event()

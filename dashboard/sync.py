@@ -1,6 +1,7 @@
 """Copy Orca items, events and message metadata into the local SQLite store."""
 import hashlib
 import json
+import sqlite3
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -195,12 +196,18 @@ def _try_again(state, raw, now, round_number):
 
 
 def run_sync(db_path, cli=None, log=print, workers=4):
-    """One full sync. Returns (ok, error). Never raises for Orca errors."""
+    """One full sync. Returns (ok, error). Never raises for errors of Orca or the database."""
     if not _lock.acquire(blocking=False):
         return False, "已有同步在進行"
+    conn = None
     try:
-        return _run(db_path, cli, log, workers)
+        conn = store.connect(db_path)
+        return _run(conn, cli, log, workers)
+    except sqlite3.Error as e:  # so this round could not be recorded either
+        return False, "資料庫寫不進去，可能正被別的程式使用（%s）" % e
     finally:
+        if conn:
+            conn.close()
         _lock.release()
 
 
@@ -208,8 +215,7 @@ def is_syncing():
     return _lock.locked()
 
 
-def _run(db_path, cli, log, workers):
-    conn = store.connect(db_path)
+def _run(conn, cli, log, workers):
     started = now_ms()
     sync_id = store.start_sync(conn, started)
     items_seen = events_added = messages_seen = 0
@@ -282,5 +288,4 @@ def _run(db_path, cli, log, workers):
         errors.append("%s: %s" % (type(e).__name__, e))
     error = mask_text("；".join(errors[:3])) if errors else None
     store.finish_sync(conn, sync_id, now_ms(), not errors, error, items_seen, events_added, messages_seen)
-    conn.close()
     return (not errors), error

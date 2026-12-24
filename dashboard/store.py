@@ -6,9 +6,14 @@ pruning; they are masked with privacy.mask_text before they get here. No message
 internal ids (message ids are kept as a one-way hash for upserts).
 """
 import json
+import os
 import sqlite3
+from urllib.parse import quote
 
 from .privacy import mask_text
+
+# How long to try again while another program has locked the database.
+WRITE_WAIT_S, READ_WAIT_S = 30, 5
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS bots (
@@ -80,7 +85,8 @@ _ADDED_COLUMNS = {
 
 
 def connect(path):
-    conn = sqlite3.connect(path, timeout=30)
+    """For the sync. Creates the tables, or adds what an older version did not have."""
+    conn = sqlite3.connect(path, timeout=WRITE_WAIT_S)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.executescript(SCHEMA)
@@ -90,6 +96,13 @@ def connect(path):
             if name not in have:
                 conn.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, name, decl))
     conn.commit()
+    return conn
+
+
+def connect_readonly(path):
+    """For answering the pages: no schema work, and nothing can be written."""
+    conn = sqlite3.connect("file:%s?mode=ro" % quote(os.path.abspath(path)), uri=True, timeout=READ_WAIT_S)
+    conn.row_factory = sqlite3.Row
     return conn
 
 
