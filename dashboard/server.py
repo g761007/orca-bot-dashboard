@@ -8,7 +8,7 @@ from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from . import board, metrics, priority, projects, store, sync, wall
+from . import avatars, board, metrics, priority, projects, store, sync, wall
 
 HOST = "127.0.0.1"
 STATIC_DIR = os.path.realpath(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static"))
@@ -48,6 +48,8 @@ def _load_project_map(path):
 
 
 def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH):
+    avatars_path = os.path.join(os.path.dirname(projects_path), "avatars")
+
     def start_background_sync():
         if sync.is_syncing():
             return "running"
@@ -64,13 +66,15 @@ def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH):
             host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
             return host in ("127.0.0.1", "localhost")
 
-        def _send(self, code, body, ctype="application/json; charset=utf-8"):
+        def _send(self, code, body, ctype="application/json; charset=utf-8", headers=()):
             if isinstance(body, (dict, list)):
                 body = json.dumps(body, ensure_ascii=False).encode()
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(body)))
+            for name, value in headers:
+                self.send_header(name, value)
             self.end_headers()
             self.wfile.write(body)
 
@@ -90,6 +94,7 @@ def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH):
                 finally:
                     conn.close()
                 view["sync"]["syncing"] = sync.is_syncing()
+                view["pictures"] = avatars.available(avatars_path, view["bots"])
                 view["zone"] = metrics.local_zone()
                 view["project_error"] = project_error
                 view["project_file_missing"] = bool(project_map) and not project_map.names
@@ -121,6 +126,18 @@ def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH):
                 if content is None:
                     return self._send(404, {"error": "not found"})
                 return self._send(200, content)
+            if url.path == "/api/avatar":  # a query, so that any bot name works
+                name = (parse_qs(url.query).get("name") or [""])[0]
+                conn = store.connect(db_path)
+                try:
+                    picture = avatars.load(avatars_path, name) if store.is_bot(conn, name) else None
+                finally:
+                    conn.close()
+                if picture is None:
+                    return self._send(404, {"error": "not found"})
+                return self._send(200, picture[1], picture[0], [
+                    ("X-Content-Type-Options", "nosniff"),
+                    ("Cross-Origin-Resource-Policy", "same-origin")])  # no other site can show or probe them
             if url.path == "/api/status":
                 return self._send(200, {"syncing": sync.is_syncing()})
             name = "index.html" if url.path in ("/", "/index.html", "/wall", "/project") else url.path.lstrip("/")

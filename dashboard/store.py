@@ -230,6 +230,11 @@ def load_all(conn):
     return {"bots": bots, "items": items, "events": events, "messages": messages, "syncs": syncs}
 
 
+def is_bot(conn, name):
+    return bool(conn.execute("SELECT EXISTS(SELECT 1 FROM bots WHERE name=?) OR EXISTS(SELECT 1 FROM items WHERE bot=?)",
+                             (name, name)).fetchone()[0])
+
+
 def load_item_content(conn, number):
     """Stored content of one item for the detail view, or None if unknown."""
     r = conn.execute(
