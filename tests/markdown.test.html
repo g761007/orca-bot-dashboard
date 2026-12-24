@@ -69,6 +69,19 @@ eq("nested list", "- a\n  - b\n  - c\n- d", "<ul><li>a<ul><li>b</li><li>c</li></
 eq("list item continuation", "- a\n  more\n- b", "<ul><li>a<br>more</li><li>b</li></ul>");
 eq("list then paragraph", "- a\n\nafter", "<ul><li>a</li></ul><p>after</p>");
 eq("paragraph then list", "intro\n- a", "<p>intro</p><ul><li>a</li></ul>");
+// A code block belongs to a list item only when it is indented below it.
+eq("code right after a list ends the list", "- a\n- b\n```\nx = 1\n```\nafter", "<ul><li>a</li><li>b</li></ul><pre><code>x = 1</code></pre><p>after</p>");
+eq("code after a list and an empty line", "1. a\n\n```\nx\n```\n2. b", '<ol><li>a</li></ol><pre><code>x</code></pre><ol start="2"><li>b</li></ol>');
+eq("one space is not below the item", "- a\n ```\n x\n ```", "<ul><li>a</li></ul><pre><code>x</code></pre>");
+eq("indented code stays in its item", "- a\n  ```\n  x\n    y\n  ```\n- b", "<ul><li>a<pre><code>x\n  y</code></pre></li><li>b</li></ul>");
+eq("indented code in a numbered item, after an empty line", "1. a\n\n   ```sh\n   make test\n   ```\n2. b", "<ol><li>a<pre><code>make test</code></pre></li><li>b</li></ol>");
+eq("code in a nested item", "- a\n  - b\n    ```\n    x\n    ```\n  - c", "<ul><li>a<ul><li>b<pre><code>x</code></pre></li><li>c</li></ul></li></ul>");
+eq("code below the outer item goes back to it", "- a\n  - b\n  ```\n  x\n  ```\n- c", "<ul><li>a<ul><li>b</li></ul><pre><code>x</code></pre></li><li>c</li></ul>");
+eq("tabs count as four columns", "- a\n\t```\n\tx\n\t```", "<ul><li>a<pre><code>x</code></pre></li></ul>");
+eq("four columns without a list are still text", "    ```\nx", "<p>```<br>x</p>");
+eq("a fence inside indented code does not end it", "- a\n  ```\n  x\n        ```\n  y\n  ```\nz", "<ul><li>a<pre><code>x\n      ```\ny</code></pre></li></ul><p>z</p>");
+eq("html in code after and inside a list", "- a\n```\n<script>window.__pwned=1<\/script>\n```\n- b\n  ```\n  <img src=x onerror=window.__pwned=1>\n  ```",
+  "<ul><li>a</li></ul><pre><code>&lt;script&gt;window.__pwned=1&lt;/script&gt;</code></pre><ul><li>b<pre><code>&lt;img src=x onerror=window.__pwned=1&gt;</code></pre></li></ul>");
 eq("link", "see [PR](https://github.com/o/r/pull/1)", '<p>see <a href="https://github.com/o/r/pull/1" target="_blank" rel="noopener noreferrer">PR</a></p>');
 eq("link label formatting", "[**b** `c`](http://e.com/x)", '<p><a href="http://e.com/x" target="_blank" rel="noopener noreferrer"><strong>b</strong> <code>c</code></a></p>');
 eq("bare url", "at https://e.com/a?b=1.", '<p>at <a href="https://e.com/a?b=1." target="_blank" rel="noopener noreferrer">https://e.com/a?b=1.</a></p>');
@@ -105,6 +118,8 @@ const hostile = [
   "`</code><img src=x onerror=window.__pwned=1>`",
   "| a |\n|---|\n| <img src=x onerror=window.__pwned=1> |",
   "- <a href=\"javascript:window.__pwned=1\">x</a>",
+  "- a\n```</code></pre><img src=x onerror=window.__pwned=1>\n</code></pre><img src=x onerror=window.__pwned=1>\n```",
+  "- a\n  - b\n    ```\n    </code></pre></li></ul><svg onload=window.__pwned=1>\n    ```\n    <script>window.__pwned=1<\/script>",
   "**<img src=x onerror=window.__pwned=1>** _<script>window.__pwned=1<\/script>_",
   "&lt;script&gt; &#60;img src=x onerror=window.__pwned=1&#62;",
 ];

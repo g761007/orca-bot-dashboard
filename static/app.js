@@ -55,15 +55,15 @@ const prLink = (p) => `<a href="${esc(p.url)}" target="_blank" rel="noopener nor
 
 // The title of a card is the button. Its ::after covers the card, so a click anywhere
 // opens the item, while links stay outside the button and work on their own.
-const openButton = (number, fk, text, tip, before = "") =>
-  `<button class="open" data-item="${number}" data-fk="${esc(fk)}" title="${esc(tip)}">${before}${esc(text)}</button>`;
+const openButton = (number, fk, text, tip) =>
+  `<button class="open" data-item="${number}" data-fk="${esc(fk)}" title="${esc(tip)}">${esc(text)}</button>`;
 
 // item needs number, bot, status and since. sub and by are HTML and already escaped.
 function ticket(item, { fk, now, text, tip, sub = "", by = [], size = 28, decision = false }) {
   const age = item.since == null ? "時間未知" : fmtDur(now - item.since);
   return `<article class="ticket st-${item.status}${isClosed(item) ? " closed" : ""}${decision ? " decision" : ""}">` +
-    `<span class="portrait">${face(item.bot, size)}${item.status === "needs_you" ? '<em aria-hidden="true">!</em>' : ""}</span>` +
-    `<div class="desc">${openButton(item.number, fk, text, `${tip}\n${sinceText(item)}`, item.status === "canceled" ? "<small>已取消 · </small>" : "")}` +
+    `<span class="portrait">${face(item.bot, size)}${item.status === "needs_you" ? '<em aria-hidden="true">!</em>' : ""}</span>${item.status === "canceled" ? '<span class="state">已取消</span>' : ""}` +
+    `<div class="desc">${openButton(item.number, fk, text, `${tip}\n${sinceText(item)}`)}` +
     `${sub ? `<span class="sub">${sub}</span>` : ""}<span class="by">${by.join(" · ")}</span></div>` +
     `<span class="clock${item.overdue ? " warn" : ""}">${item.overdue ? "⚠\uFE0E " : ""}${age}${decision ? ' <b aria-hidden="true">↗</b>' : ""}</span></article>`;
 }

@@ -145,7 +145,8 @@ a[target]{white-space:nowrap}
 .ticket.closed{gap:5px;padding:var(--s1) 6px;background:color-mix(in srgb,var(--sheet) 70%,var(--bg));box-shadow:none}
 .ticket.closed .by{display:none}
 .ticket.closed .open{display:block;overflow:hidden;font-size:var(--tiny);text-overflow:ellipsis;white-space:nowrap}
-.ticket.closed .open small{font-size:11px;font-weight:400}
+.state{flex:none;color:var(--dim);font-size:11px}
+.state::after{content:" ·"}
 .ticket.closed .clock{padding:2px;font-size:11px}
 .idlehead{margin:var(--s6) 0 var(--s3);font-size:16px}
 .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px}
@@ -264,7 +265,8 @@ dialog::backdrop{background:var(--backdrop)}
 .md li::marker{color:var(--accent)}
 .md li>ul,.md li>ol{margin:2px 0 0;padding-left:22px}
 .md code{padding:1px var(--s1);border-radius:var(--s1);background:var(--subtle);font:var(--small)/1.6 var(--mono)}
-.md pre{margin:0 0 var(--s4);padding:14px;overflow-x:auto;border-left:4px solid var(--accent);border-radius:var(--radius);background:var(--subtle);white-space:pre;overflow-wrap:normal}
+.md pre{margin:0 0 var(--s3);padding:14px;overflow-x:auto;border-left:4px solid var(--accent);border-radius:var(--radius);background:var(--subtle);white-space:pre;overflow-wrap:normal}
+.md li>pre{margin:var(--s2) 0}
 .md pre code{padding:0;background:none;font-size:var(--control);line-height:1.8}
 .md .md-table{margin:0 0 var(--s3);overflow-x:auto;border-radius:var(--radius);background:var(--bg)}
 .md table{overflow-wrap:normal}
@@ -294,9 +296,10 @@ ul.links li{display:flex;align-items:baseline;gap:var(--s2)}
   .wgrid>div{padding-inline:3px}
   .wgrid>.wname{gap:3px}
   .wname h2{font-size:var(--control)}
-  .wgrid .ticket,.tilecards .ticket{display:grid;grid-template-columns:1fr auto;gap:5px;padding:7px}
+  .wgrid .ticket,.tilecards .ticket{display:grid;grid-template-columns:auto 1fr auto;gap:5px;padding:7px}
   .wgrid .desc,.tilecards .desc{grid-area:2/1/auto/-1}
-  .wgrid .portrait{justify-self:start}
+  .wgrid .clock,.tilecards .clock{grid-area:1/3}
+  .wgrid .state::after,.tilecards .state::after{content:none}
   .whead .pill{padding:3px 5px;font-size:var(--tiny)}
   .wgrid .ticket:not(.closed) .open{--lines:3}
   .wgrid .mix{width:100%}
@@ -356,6 +359,7 @@ ul.links li{display:flex;align-items:baseline;gap:var(--s2)}
   .wgrid .mix{width:100%}
   .wlabel{display:block;margin-bottom:7px}
   .wgrid .ticket{display:flex;gap:9px;padding:9px}
+  .wgrid .state::after{content:" ·"}
   .wgrid .ticket:not(.closed) .open{font-size:var(--control)}
   .trend{display:block}
   #chart{margin:var(--s3) 0}

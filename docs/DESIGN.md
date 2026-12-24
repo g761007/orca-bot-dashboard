@@ -37,7 +37,7 @@ Counters, the wall, the matrices and stacked groups use 待你處理 → 等待�
 
 **總覽.** 等你決定 shows up to five questions, 等待最久 the three longest waits, and 查看全部 only when there are more. Then one counter per status, the last seven days, undelivered messages with items that had no activity for 72 hours, the two matrices, the trend and the list. Only numbers above zero filter the list; zero is a quiet dash. The period changes new, completed and canceled items and the trend. Open counts always come from the last successful sync.
 
-**專案牆.** The headings stay on top. Projects are sorted by decisions, waits that are too long, open items and name, with 未分類 last. A cell shows 3, 4, 3, 3 and 4 items before 還有 N 件, and closed items take one line each. From 801 to 1120 px the face and the time move above the title; at 800 px and below everything is stacked. Four rows fit into 1440 × 900 with a normal amount of work.
+**專案牆.** The headings stay on top. Projects are sorted by decisions, waits that are too long, open items and name, with 未分類 last. A cell shows 3, 4, 3, 3 and 4 items before 還有 N 件, and the title of a closed item takes one line. From 801 to 1120 px the face, 已取消 and the time move above the title; at 800 px and below everything is stacked. Four rows fit into 1440 × 900 with a normal amount of work.
 
 **專案看板.** One project from plan to outcome. The title of a card opens the item; links to pull requests and other projects are separate. At 900 px and below the columns are stacked; a little above that only the board itself scrolls sideways.
 
@@ -51,14 +51,15 @@ A face is drawn from the bot's name, so any team works without pictures.
 - The hash picks a first choice among 12 colours and 16 combinations of ears and eyes. A choice that is taken moves on to the next free one, colour and features separately, so 12 bots never share a colour. Larger teams use them again.
 - A bot that joins while the page is open changes nobody's face.
 - The owner's own picture replaces the face only after it has been decoded. The bot keeps its place in the colours.
-- Names never become part of the drawing or of a file path.
+- Names never become part of the drawing or of a file path. The page asks for a picture with `/api/avatar?name=<bot>`. The name is a query parameter, because a browser resolves names like `..` in a path before it sends them.
 
 ## Charts
 
 A chart shows only what the database knows. **A gap is not a zero.**
 
 - The seven days end with the date of the last successful sync.
-- The counters count each item once per day and status it entered; a new note on the same status is no entry. 結案 goes by closing time and includes canceled items.
+- A counter shows two different things. The large number is a total: the items that have the status now, and for 結案 the items closed in the chosen period (總覽) or range (專案牆). The line is a flow: the items that entered the status, or were closed, on each of the seven days. The line does not add up to the number.
+- The line counts each item once per day and status it entered; a new note on the same status is no entry. 結案 goes by closing time and includes canceled items.
 - The activity counts status changes and comments of bots, not of the owner. The table per bot uses the bands 0, 1, 2–3, 4–7 and 8 or more; the totals compare with the busiest day.
 - The trend shows created and closed items per day, week (from Monday) or month.
 - An item with an unknown time is on no day, least of all today.

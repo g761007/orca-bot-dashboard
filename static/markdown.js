@@ -4,7 +4,7 @@
 // nodes, so "<script>" or "<img onerror>" in the source simply shows as text.
 //
 // Supported subset: ATX headings, **bold** / __bold__, *italic* / _italic_,
-// `inline code`, ``` fenced code blocks, bullet and numbered lists (nested by
+// `inline code`, ``` fenced code blocks (in a list item when indented below it), bullet and numbered lists (nested by
 // indentation), [label](http(s) url) links, bare http(s) URLs, line breaks and
 // GFM pipe tables. Everything else (HTML, images, blockquotes, rules, reference
 // links, ...) stays as plain text. Only http:// and https:// URLs become links.
@@ -14,7 +14,7 @@
 
 const MD_SAFE_URL = /^https?:\/\/[^\s<>"']+$/i;
 const MD_BARE_URL = /https?:\/\/[^\s<>"'（）「」，。]+/gi;
-const MD_FENCE = /^ {0,3}(`{3,})[^`]*$/;
+const MD_FENCE = /^([ \t]*)(`{3,})[^`]*$/;
 const MD_HEADING = /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
 const MD_LIST = /^([ \t]*)([-*+]|\d{1,9}[.)])[ \t]+(.*)$/;
 const MD_TABLE_SEP = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
@@ -151,6 +151,13 @@ function mdTable(head, sep, rows) {
 
 const mdIndent = (s) => s.replace(/\t/g, "    ").length;
 
+// The line without up to `columns` columns of space at its start.
+function mdOutdent(line, columns) {
+  let i = 0;
+  for (let at = 0; at < columns && (line[i] === " " || line[i] === "\t"); i++) at += line[i] === "\t" ? 4 : 1;
+  return line.slice(i);
+}
+
 function renderMarkdown(text) {
   const box = mdEl("div", "text md");
   const lines = String(text).replace(/\r\n?/g, "\n").split("\n");
@@ -168,12 +175,15 @@ function renderMarkdown(text) {
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    const fence = MD_FENCE.exec(line);
-    if (fence) {
+    const fence = MD_FENCE.exec(line), indent = fence && mdIndent(fence[1]);
+    if (fence && (indent <= 3 || lists.length)) {
       endPara();
-      const close = new RegExp(`^ {0,3}\`{${fence[1].length},}[ \\t]*$`);
+      // It belongs to the list item it is indented below. Without that it ends the list.
+      while (lists.length && indent < lists[lists.length - 1].indent + 2) lists.pop();
+      const close = new RegExp(`^([ \\t]*)\`{${fence[2].length},}[ \\t]*$`);
+      const ends = (l) => { const m = close.exec(l); return m && mdIndent(m[1]) <= indent + 3; };
       const code = [];
-      for (i++; i < lines.length && !close.test(lines[i]); i++) code.push(lines[i]);
+      for (i++; i < lines.length && !ends(lines[i]); i++) code.push(mdOutdent(lines[i], indent));
       const pre = mdEl("pre");
       pre.append(mdEl("code", null, code.join("\n")));
       add(pre);
