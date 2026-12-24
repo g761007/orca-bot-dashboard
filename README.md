@@ -160,7 +160,7 @@ Cedar =
 make test
 ```
 
-The unit tests use invented data and never call the real `orca` command. Four more test pages run in a browser: open `tests/bots.test.html`, `tests/charts.test.html`, `tests/markdown.test.html` and `tests/theme.test.html`; each shows `PASS` or `FAIL` in its title. Clicking through the pages is not covered by automatic tests.
+The unit tests use invented data and never call the real `orca` command. Five more test pages run in a browser: open `tests/bots.test.html`, `tests/charts.test.html`, `tests/markdown.test.html`, `tests/pages.test.html` and `tests/theme.test.html`; each shows `PASS` or `FAIL` in its title. Clicking through the pages is not covered by automatic tests.
 
 How the pages are designed, and which file holds the colours: [docs/DESIGN.md](docs/DESIGN.md).
 

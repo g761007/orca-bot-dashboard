@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>page behaviour tests</title>
+<link rel="icon" href="data:,">
+</head>
+<body>
+<!-- Dependency-free tests for what the pages do when answers are late, slow or missing. The real
+     scripts run against an invented server whose answers come when a test says so. Open this file in
+     a browser (file:// is fine); the result is shown on the page and in document.title. -->
+<pre id="out"></pre>
+<div id="stage" hidden></div>
+<script>
+"use strict";
+// The scripts look their elements up by id. Whatever they ask for is made here, so this page
+// does not repeat index.html.
+const byId = document.getElementById.bind(document);
+const SELECTS = /^(wbot|wclosed|periodkind|trendmode|fbot|fproject|fstatus|pmore)$/;
+document.getElementById = (id) => {
+  if (!byId(id)) {
+    const box = document.createElement("div");
+    const el = document.createElement(SELECTS.test(id) ? "select" : id === "item" ? "dialog" : /^(theme|prev|next|today|itemclose|itemdone)$/.test(id) ? "button" : "div");
+    el.id = id;
+    box.append(document.createElement("span"), el);
+    byId("stage").append(box);
+  }
+  return byId(id);
+};
+const values = { wclosed: ["7", "30", "all"], periodkind: ["day", "week", "month"], trendmode: ["period", "weeks8", "months6"] };
+for (const [id, options] of Object.entries(values)) document.getElementById(id).append(...options.map((v) => new Option(v, v)));
+document.getElementById("list").scrollIntoView = () => {};
+
+// ---- the invented server: every request waits until a test answers it
+const requests = [];
+let answerAtOnce = null; // set while a test does not care about the order
+window.fetch = (url, options = {}) => new Promise((resolve, reject) => {
+  const request = {
+    url: String(url), query: new URL(url, "http://x").searchParams, done: false,
+    ok(body, status = 200) { this.done = true; resolve(new Response(typeof body === "string" ? body : JSON.stringify(body), { status })); },
+    fail() { this.done = true; reject(new TypeError("no connection")); },
+  };
+  options.signal?.addEventListener("abort", () => { request.done = true; reject(options.signal.reason); });
+  requests.push(request);
+  if (answerAtOnce) answerAtOnce(request);
+});
+// Time passes only when a test says so.
+const timers = [];
+window.setTimeout = ((real) => (fn, ms, ...rest) => (ms >= 1000 ? timers.push(fn) : real(fn, ms, ...rest)))(window.setTimeout);
+const minutes = [];
+window.setInterval = (fn) => minutes.push(fn);
+AbortSignal.timeout = (ms) => { const c = new AbortController(); timers.push(() => c.abort(new DOMException(`${ms} ms`, "TimeoutError"))); return c.signal; };
+const failures = [];
+window.addEventListener("unhandledrejection", (e) => { failures.push(`unhandled: ${e.reason}`); e.preventDefault(); });
+window.addEventListener("error", (e) => failures.push(`error: ${e.message}`));
+</script>
+<script src="../static/theme.js"></script>
+<script src="../static/markdown.js"></script>
+<script src="../static/faces.js"></script>
+<script src="../static/charts.js"></script>
+<script src="../static/wall.js"></script>
+<script src="../static/board.js"></script>
+<script src="../static/app.js"></script>
+<script>
+"use strict";
+const HOUR = 3600000, NOW = Date.UTC(2026, 11, 24, 8);
+const DAYS = ["12/18", "12/19", "12/20", "12/21", "12/22", "12/23", "12/24"];
+const STATUSES = ["needs_you", "waiting", "in_progress", "planned"];
+const none = (value) => Object.fromEntries([...STATUSES, "closed"].map((s) => [s, value]));
+const item = (number, project) => ({ number, title: `Item ${number}`, bot: "Nova", project, projects: [project], status: "planned", open: true,
+  created_at: NOW - HOUR, last_activity_at: NOW - HOUR, status_since: NOW - HOUR, closed_at: null, prs: [], stalled: false });
+function view({ kind = "month", anchor = "2026-12-24", current = true, items = [item(1, "Acorn"), item(2, "Birch")], bots = ["Nova"] } = {}) {
+  const cells = Object.fromEntries([...STATUSES, "done", "canceled"].map((s) => [s, 0]));
+  return {
+    now: NOW, zone: "UTC", bots, items, pictures: [], project_error: null, project_file_missing: false,
+    period: { kind, anchor, label: `${kind} ${anchor}`, start: 0, end: 1, prev: "2026-11-01", next: current ? null : "2026-12-01", is_current: current },
+    counts: { ...cells, planned: items.length, open_total: items.length, unknown_open: 0, created: 0 },
+    bot_matrix: [], project_matrix: [], priority: { needs_you: [], waiting: [] },
+    attention: { stalled: { count: 0, max_age: null, days: 3 }, undelivered: { count: 0, rows: [] } },
+    trend: { buckets: [{ label: "2026/12", covered: true, future: false, opened: {}, closed: {} }] },
+    week: { days: DAYS, entered: none(Array(7).fill(bots.length ? 0 : null)), activity: Object.fromEntries(bots.map((b) => [b, Array(7).fill(0)])) },
+    sync: { last_ok_at: NOW, last_attempt_at: NOW, last_error: null, syncing: false },
+  };
+}
+const cell = (items = []) => ({ count: items.length, more: 0, items });
+const wall = (name, closed = "7") => ({ now: NOW, closed, bot: "", totals: { ...none(0), planned: 1 }, unknown_open: 0, idle: [], week: { days: DAYS, entered: none(Array(7).fill(0)) },
+  lanes: [{ name, open: 1, overdue: 0, cells: Object.fromEntries([...STATUSES, "closed"].map((s) => [s, cell()])) }] });
+const board = (project, note) => ({ now: NOW, project, found: true, closed: "7", bot: "", projects: [project], unknown_open: 0,
+  columns: Object.fromEntries([...STATUSES, "closed"].map((s) => [s, cell(s === "planned" ? [{ number: 1, title: note, full_title: note, bot: "Nova", status: "planned", since: NOW, updated_at: NOW, also: [], prs: [], note }] : [])])) });
+const content = (text) => ({ number: 1, description: text, done_means: "", links: [], content_synced: 1, events: [] });
+
+const results = [];
+const wait = () => new Promise((done) => { const c = new MessageChannel(); let n = 0; c.port1.onmessage = () => (++n < 20 ? c.port2.postMessage(0) : done()); c.port2.postMessage(0); });
+const open_ = (part) => requests.filter((r) => !r.done && r.url.includes(part));
+const text = (id) => document.getElementById(id).textContent;
+const same = (got, want) => (JSON.stringify(got) === JSON.stringify(want) ? "" : `${JSON.stringify(got)}, not ${JSON.stringify(want)}`);
+function everything(r) {
+  if (r.url.includes("/api/view")) r.ok(view({ kind: r.query.get("period"), anchor: r.query.get("anchor") || "2026-12-24", current: !r.query.get("anchor") }));
+  else if (r.url.includes("/api/wall")) r.ok(wall("Acorn", r.query.get("closed")));
+  else if (r.url.includes("/api/board")) r.ok(board(r.query.get("name"), "x"));
+  else if (r.url.includes("/api/status")) r.ok({ syncing: false });
+  else r.ok({}, 202);
+}
+async function check(name, fn) {
+  let bad;
+  failures.length = 0;
+  try { bad = await fn(); } catch (e) { bad = `THROW ${e.stack || e}`; }
+  await wait();
+  results.push({ name, bad: [bad, ...failures].filter(Boolean).join("; ") });
+}
+// A page as it is after loading, on the given tab, with nothing on its way.
+async function start(tab, project = "") {
+  requests.length = 0; timers.length = 0;
+  Object.assign(state, { tab, boardProject: project, view: null, wall: null, board: null, kind: "month", trend: "months6", anchor: null,
+    bot: "", project: "", status: "open", cond: null, wallBot: "", wallClosed: "7" });
+  answerAtOnce = everything;
+  await loadView(); await wait();
+  answerAtOnce = null;
+  requests.length = 0; timers.length = 0;
+}
+
+(async () => {
+  // ---- before the first answer: the scripts have just started and nothing has arrived
+  await check("the period buttons do nothing before the first load", () => {
+    for (const id of ["prev", "next"]) document.getElementById(id).onclick();
+    return same(open_("/api/view").length, 1);
+  });
+  await check("a first load that fails says so, and nothing stays 載入中", async () => {
+    document.getElementById("syncline").textContent = "載入中…";
+    open_("/api/view")[0].fail(); await wait();
+    return /讀不到資料/.test(text("banner")) && !/載入中/.test(text("syncline")) ? "" : `${text("banner")} | ${text("syncline")}`;
+  });
+  for (const [name, answer] of [["an error status", (r) => r.ok({ error: "x" }, 500)], ["an answer that is not JSON", (r) => r.ok("<html>")],
+    ["an older server", (r) => r.ok({ items: [] })], ["no answer for a long time", () => timers.splice(0).forEach((t) => t())]]) {
+    await check(`${name} shows the known message and keeps what is there`, async () => {
+      await start("overview");
+      document.getElementById("today").onclick(); await wait();
+      answer(open_("/api/view")[0]); await wait();
+      return (/讀不到資料/.test(text("banner")) ? "" : `banner: ${text("banner")}`) || same(text("listcount"), "2");
+    });
+  }
+  await check("a locked database shows the message of the server, and the next load removes it", async () => {
+    await start("overview");
+    loadView(); await wait();
+    open_("/api/view")[0].ok({ error: "資料庫暫時讀不到" }, 503); await wait();
+    const during = text("banner");
+    answerAtOnce = everything; await loadView(); await wait(); answerAtOnce = null;
+    return /資料庫暫時讀不到/.test(during) && text("banner") === "" ? "" : `${during} | ${text("banner")}`;
+  });
+  for (const tab of ["wall", "board"]) {
+    await check(`opening the ${tab} without a server does not stay 載入中`, async () => {
+      await start("overview");
+      Object.assign(state, { tab, boardProject: "Acorn" });
+      loadView(); await wait();
+      requests.filter((r) => !r.done).forEach((r) => r.fail()); await wait();
+      return /讀不到/.test(text(tab) + text("banner")) && !/正在載入/.test(text(tab)) ? "" : text(tab);
+    });
+  }
+
+  // ---- 同步中…
+  for (const [name, answer] of [["fails", (r) => r.fail()], ["never comes", () => timers.splice(0).forEach((t) => t())]]) {
+    await check(`同步中… goes away when the answer about the sync ${name}`, async () => {
+      await start("overview");
+      syncNow(); await wait();
+      open_("/api/sync")[0].ok({ state: "started" }, 202); await wait();
+      const during = text("syncline");
+      timers.splice(0).forEach((t) => t()); await wait(); // two seconds later it asks for the first time
+      answer(open_("/api/status")[0]); await wait();
+      open_("/api/view").forEach((r) => r.fail()); await wait();
+      return /同步中/.test(during) && !/同步中/.test(text("syncline")) ? "" : `${during} | ${text("syncline")}`;
+    });
+  }
+
+  // ---- late answers
+  await check("wall: a late answer to the same question does not replace the newer one", async () => {
+    await start("wall");
+    fetchWall(); await wait(); fetchWall(); await wait();
+    const [old, newer] = open_("/api/wall");
+    newer.ok(wall("new")); await wait(); old.ok(wall("old")); await wait();
+    return same(state.wall.lanes[0].name, "new");
+  });
+  await check("wall: a late failure does not either, after 7 → 30 → 7 days", async () => {
+    await start("wall");
+    for (const closed of ["7", "30", "7"]) { setWallFilter({ wallClosed: closed }); await wait(); }
+    const [first, second, third] = open_("/api/wall");
+    third.ok(wall("new")); await wait(); second.ok(wall("30 days", "30")); first.fail(); await wait();
+    return state.wall.failed ? "shows the failure" : same(state.wall.lanes[0].name, "new") || (/讀不到/.test(text("wall")) ? "the page shows a failure" : "");
+  });
+  await check("board: a late answer to the same question does not replace the newer one", async () => {
+    await start("board", "Acorn");
+    fetchBoard(); await wait(); fetchBoard(); await wait();
+    const [old, newer] = open_("/api/board");
+    newer.ok(board("Acorn", "new")); await wait(); old.ok(board("Acorn", "old")); await wait();
+    return same(state.board.columns.planned.items[0].note, "new");
+  });
+  await check("board: a late failure does not either, after Acorn → Birch → Acorn", async () => {
+    await start("board", "Acorn");
+    for (const name of ["Acorn", "Birch", "Acorn"]) { Object.assign(state, { boardProject: name, board: null }); fetchBoard(); await wait(); }
+    const [first, second, third] = open_("/api/board");
+    third.ok(board("Acorn", "new")); await wait(); first.fail(); second.fail(); await wait();
+    return state.board.failed ? "shows the failure" : same(state.board.columns.planned.items[0].note, "new");
+  });
+  await check("overview: a late answer for the old period is dropped", async () => {
+    await start("overview");
+    loadView(); await wait(); state.kind = "week"; loadView(); await wait();
+    const [old, newer] = open_("/api/view");
+    newer.ok(view({ kind: "week" })); await wait(); old.ok(view({ kind: "month" })); await wait();
+    return same(state.view.period.kind, "week");
+  });
+  await check("item window: a late failure of item 1 leaves item 2 alone", async () => {
+    await start("overview");
+    openItem(1); await wait(); openItem(2); await wait();
+    const [one, two] = [open_("/api/item/1")[0], open_("/api/item/2")[0]];
+    two.ok(content("text of item 2")); await wait(); one.fail(); await wait();
+    const got = text("itembody"); dialog.close(); await wait();
+    return /text of item 2/.test(got) && !/無法載入/.test(got) ? "" : got;
+  });
+  await check("item window: closed and opened again, the first answer does not count", async () => {
+    await start("overview");
+    openItem(1); await wait(); dialog.close(); await wait(); openItem(1); await wait();
+    const [first, second] = open_("/api/item/1");
+    second.ok(content("new text")); await wait(); first.fail(); await wait();
+    const got = text("itembody"); dialog.close(); await wait();
+    return /new text/.test(got) ? "" : got;
+  });
+
+  // ---- today
+  const asked = async (what) => { requests.length = 0; what(); await wait(); const r = open_("/api/view").at(-1); everything(r); await wait(); return r.query.get("anchor"); };
+  await check("a tab that stays open follows today", async () => {
+    await start("overview");
+    return same([await asked(minutes[0]), await asked(minutes[0])], [null, null]);
+  });
+  await check("a chosen period stays, and coming back to the current one follows today again", async () => {
+    await start("overview");
+    const got = [await asked(() => document.getElementById("prev").onclick()), await asked(minutes[0])];
+    requests.length = 0; document.getElementById("next").onclick(); await wait();
+    const back = open_("/api/view")[0]; got.push(back.query.get("anchor")); back.ok(view({ anchor: "2026-12-01", current: true })); await wait();
+    got.push(await asked(minutes[0]));
+    return same(got, ["2026-11-01", "2026-11-01", "2026-12-01", null]);
+  });
+
+  // ---- things that are not there
+  await check("without any bot the activity has no data, not seven zeros", async () => {
+    await start("overview");
+    loadView(); await wait(); open_("/api/view")[0].ok(view({ bots: [], items: [] })); await wait();
+    return same([...document.getElementById("heat").querySelectorAll("b")].map((b) => b.textContent), Array(7).fill("—"));
+  });
+  await check("a filter for a project that is gone is given up", async () => {
+    await start("overview");
+    state.project = "Birch"; render();
+    const before = text("listcount");
+    loadView(); await wait(); open_("/api/view")[0].ok(view({ items: [item(1, "Acorn"), item(2, "Cedar")] })); await wait();
+    return same([before, text("listcount"), document.getElementById("fproject").value, state.project], ["1", "2", "", ""]);
+  });
+
+  const fails = results.filter((r) => r.bad);
+  byId("out").textContent = results.map((r) => (r.bad ? `FAIL ${r.name}\n     ${r.bad}` : `ok   ${r.name}`)).join("\n");
+  document.title = fails.length ? `FAIL ${fails.length}/${results.length}` : `PASS ${results.length}`;
+})();
+</script>
+</body>
+</html>

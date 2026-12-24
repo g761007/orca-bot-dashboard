@@ -32,24 +32,16 @@ async function route() {
   if (tab === "board") renderBoard();
   // The clicked link is usually gone, so start again from the page title.
   if (!$("tabs").contains(document.activeElement)) $("pagetitle").focus({ preventScroll: true });
-  try {
-    await loadView();
-  } catch (e) { // the server is gone: say so instead of 載入中
-    if (state.tab === "board") { await fetchBoard(); renderBoard(); }
-  }
+  await loadView();
 }
 
+let wallRequests = 0;
 async function fetchWall() {
-  const { wallClosed: closed, wallBot: bot } = state;
+  const mine = ++wallRequests, { wallClosed: closed, wallBot: bot } = state;
   let wall;
-  try {
-    const res = await fetch(`/api/wall?${new URLSearchParams({ closed, bot })}`);
-    if (!res.ok) throw new Error(res.status);
-    wall = await res.json();
-  } catch (e) {
-    wall = { failed: true };
-  }
-  if (closed === state.wallClosed && bot === state.wallBot) state.wall = wall; // ignore a late answer
+  try { wall = await getJson(`/api/wall?${new URLSearchParams({ closed, bot })}`); } catch (e) { wall = { failed: true }; }
+  // Ignore a late answer or failure, also one to the same question.
+  if (mine === wallRequests && closed === state.wallClosed && bot === state.wallBot) state.wall = wall;
 }
 
 // ---------------------------------------------------------------- render
@@ -114,11 +106,11 @@ function renderWallFilters() {
 function renderWall() {
   const w = state.wall, box = $("wall");
   renderWallFilters();
-  if (!w) { box.innerHTML = feedback(0, "正在載入…"); return; }
-  if (w.failed) {
+  if (w?.failed) {
     box.innerHTML = feedback(2, "讀不到專案牆的資料。服務可能沒在執行，或還是舊版，重新啟動服務後再重新整理。", "error");
     return;
   }
+  if (!w || !state.view) { box.innerHTML = feedback(0, "正在載入…"); return; }
   if (w.project_error || firstSync()) { box.innerHTML = ""; return; } // the banner above explains it
 
   const range = w.closed === "all" ? "全部" : WALL_CLOSED[w.closed];

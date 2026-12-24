@@ -105,29 +105,51 @@ function fillSelect(id, options, value) {
 const firstSync = () => !!state.view && !state.view.sync.last_ok_at && !state.view.items.length;
 
 // ---------------------------------------------------------------- data
+// Every answer of the server comes through here. An error status, or nothing within 20
+// seconds, is a failure. A database that cannot be read sends its own message.
+async function getJson(url) {
+  const res = await fetch(url, { signal: AbortSignal.timeout(20000) });
+  const body = await res.json();
+  if (!res.ok) throw new Error(res.status === 503 ? body.error : "");
+  return body;
+}
+
 let viewRequests = 0;
 async function loadView() {
   const mine = ++viewRequests;
   const q = new URLSearchParams({ period: state.kind, trend: state.trend });
   if (state.anchor) q.set("anchor", state.anchor);
-  const [res] = await Promise.all([fetch(`/api/view?${q}`), state.tab === "wall" ? fetchWall() : state.tab === "board" ? fetchBoard() : null]);
-  const view = await res.json();
+  let view, message;
+  try {
+    [view] = await Promise.all([getJson(`/api/view?${q}`), state.tab === "wall" ? fetchWall() : state.tab === "board" ? fetchBoard() : null]);
+  } catch (e) {
+    message = e.name === "Error" && e.message;
+  }
   if (mine !== viewRequests) return; // a newer choice is on its way; this answer is late
-  if (!view.week) throw new Error("an older server"); // the pages are new, the service was not restarted
+  // Without a week the pages are new and the service is not: it was not restarted.
+  if (!view?.week) return loadFailed(message || "讀不到資料。服務可能沒在執行，或還是舊版，重新啟動服務後再重新整理。");
   state.view = view;
-  state.anchor = state.view.period.anchor;
+  if (view.period.is_current) state.anchor = null; // so that an open tab follows today
   state.zone = knownZone(state.view.zone);
   assignFaces(state.view.bots);
   render();
   loadPictures(state.view.pictures).then((news) => { if (news) render(); });
 }
 
+// What is on the page stays; it is older, not wrong.
+function loadFailed(message) {
+  if (state.tab !== "overview" && !state[state.tab]) $(state.tab).innerHTML = ""; // no longer 正在載入…
+  if (state.view) renderSyncLine(false); else $("syncline").textContent = "";
+  setBanner("banner", esc(message), "error");
+}
+
 async function syncNow() {
   try { await fetch("/api/sync", { method: "POST" }); } catch (e) { return; }
   renderSyncLine(true);
   const poll = async () => {
-    const s = await (await fetch("/api/status")).json();
-    if (s.syncing) setTimeout(poll, 3000); else loadView();
+    let syncing = false;
+    try { syncing = (await getJson("/api/status")).syncing; } catch (e) { /* loadView says what is wrong */ }
+    if (syncing) setTimeout(poll, 3000); else loadView();
   };
   setTimeout(poll, 2000);
 }
@@ -210,7 +232,7 @@ function renderCounts() {
 
 function renderActivity() {
   const { days, activity } = state.view.week, bots = state.view.bots;
-  const totals = days.map((_, i) => (bots.some((b) => activity[b][i] == null) ? null : bots.reduce((n, b) => n + activity[b][i], 0)));
+  const totals = days.map((_, i) => (!bots.length || bots.some((b) => activity[b][i] == null) ? null : bots.reduce((n, b) => n + activity[b][i], 0)));
   $("actsub").textContent = `Bot 的狀態異動與留言 · ${days[0]} – ${days.at(-1)}`;
   $("heat").innerHTML = heatStrip(days, totals);
   $("roster").innerHTML = bots.map((b) => `<span role="img" aria-label="${esc(b)}" title="${esc(b)}">${face(b)}</span>`).join("");
@@ -230,6 +252,7 @@ function renderNotices() {
 function renderFilters() {
   const v = state.view, plain = (names) => names.map((n) => [n, n]);
   const projects = [...new Set(v.items.flatMap((r) => r.projects))].sort((a, b) => (a === "未分類") - (b === "未分類") || a.localeCompare(b));
+  if (!projects.includes(state.project)) state.project = ""; // renamed or removed in projects.ini
   fillSelect("fbot", [["", "全部 Bot"], ...plain(v.bots)], state.bot);
   fillSelect("fproject", [["", "全部專案"], ...plain(projects)], state.project);
   fillSelect("fstatus", [["open", "未結案"], ["all", "全部狀態"], ...MATRIX.map((s) => [s, STATUS[s].label])], state.status);
@@ -374,8 +397,12 @@ document.addEventListener("click", (e) => {
     if (document.activeElement === document.body) $("pages").querySelector("button:enabled")?.focus({ preventScroll: true });
   }
 });
-$("prev").onclick = () => { state.anchor = state.view.period.prev; loadView(); };
-$("next").onclick = () => { if (state.view.period.next) { state.anchor = state.view.period.next; loadView(); } };
+for (const id of ["prev", "next"]) {
+  $(id).onclick = () => {
+    const anchor = state.view?.period[id]; // nothing before the first load, and no next one after today
+    if (anchor) { state.anchor = anchor; loadView(); }
+  };
+}
 $("today").onclick = () => { state.anchor = null; loadView(); };
 $("periodkind").onchange = (e) => {
   state.kind = e.target.value;
@@ -486,9 +513,11 @@ function renderItemBody(c) {
   body.append(section(`留言（${comments.length}）`, comments.length ? cl : missing(partial ? `沒有留言，或${GONE}` : "沒有留言")));
 }
 
+let itemRequests = 0;
 async function openItem(n) {
   const r = state.view?.items.find((x) => x.number === n);
   if (!r) return;
+  const mine = ++itemRequests;
   if (!dialog.open) { lastFocus = document.activeElement; dialog.showModal(); }
   history.replaceState(null, "", `#item-${n}`);
   $("itemnum").textContent = `#${n}`;
@@ -501,13 +530,12 @@ async function openItem(n) {
   $("itembody").replaceChildren(node("div", "unknown", "載入中…"));
   $("itemclose").focus();
   $("itemreading").scrollTop = 0;
+  const wanted = () => mine === itemRequests && dialog.open; // no other item was opened meanwhile
   try {
-    const res = await fetch(`/api/item/${n}`);
-    if (!res.ok) throw new Error(res.status);
-    const c = await res.json();
-    if (dialog.open && $("itemnum").textContent === `#${n}`) renderItemBody(c);
+    const c = await getJson(`/api/item/${n}`);
+    if (wanted()) renderItemBody(c);
   } catch (e) {
-    $("itembody").replaceChildren(node("p", "warn", "無法載入項目內容。"));
+    if (wanted()) $("itembody").replaceChildren(node("p", "warn", "無法載入項目內容。"));
   }
 }
 
@@ -527,5 +555,5 @@ window.addEventListener("hashchange", openFromHash);
 applyTheme();
 $("theme").onclick = switchTheme;
 showPane();
-loadView().then(() => { openFromHash(); syncNow(); }, () => setBanner("banner", "讀不到資料。服務可能沒在執行，或還是舊版，重新啟動服務後再重新整理。", "error"));
+loadView().then(() => { openFromHash(); syncNow(); });
 setInterval(() => { if (!document.hidden) loadView(); }, 60000);

@@ -160,7 +160,7 @@ Cedar =
 make test
 ```
 
-單元測試只用虛構資料，不會呼叫真正的 `orca` 指令。另外有四個測試頁要用瀏覽器開：`tests/bots.test.html`、`tests/charts.test.html`、`tests/markdown.test.html` 和 `tests/theme.test.html`，分頁標題會顯示 `PASS` 或 `FAIL`。頁面的點擊操作沒有自動化測試。
+單元測試只用虛構資料，不會呼叫真正的 `orca` 指令。另外有五個測試頁要用瀏覽器開：`tests/bots.test.html`、`tests/charts.test.html`、`tests/markdown.test.html`、`tests/pages.test.html` 和 `tests/theme.test.html`，分頁標題會顯示 `PASS` 或 `FAIL`。頁面的點擊操作沒有自動化測試。
 
 頁面的設計方式，以及顏色放在哪個檔案：[docs/DESIGN.md](docs/DESIGN.md)（英文）。
 

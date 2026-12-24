@@ -12,17 +12,13 @@ const BOARD_SHORTCUTS = 3;
 const projectHref = (name) => `/project?${new URLSearchParams({ name })}`;
 const projectFromUrl = () => (tabFromPath() === "board" ? new URLSearchParams(location.search).get("name") || "" : "");
 
+let boardRequests = 0;
 async function fetchBoard() {
-  const { boardProject: name, wallClosed: closed, wallBot: bot } = state;
+  const mine = ++boardRequests, { boardProject: name, wallClosed: closed, wallBot: bot } = state;
   let board;
-  try {
-    const res = await fetch(`/api/board?${new URLSearchParams({ name, closed, bot })}`);
-    if (!res.ok) throw new Error(res.status);
-    board = await res.json();
-  } catch (e) {
-    board = { failed: true };
-  }
-  if (name === state.boardProject && closed === state.wallClosed && bot === state.wallBot) state.board = board; // ignore a late answer
+  try { board = await getJson(`/api/board?${new URLSearchParams({ name, closed, bot })}`); } catch (e) { board = { failed: true }; }
+  // Ignore a late answer or failure, also one to the same question.
+  if (mine === boardRequests && name === state.boardProject && closed === state.wallClosed && bot === state.wallBot) state.board = board;
 }
 
 // ---------------------------------------------------------------- render
@@ -83,8 +79,8 @@ function renderBoard() {
   else { $("ptabs").innerHTML = ""; delete $("ptabs").dataset.key; }
   $("projectinfo").innerHTML = "";
   $("wfilters").hidden = !b?.columns;
-  if (!b) box.innerHTML = feedback(0, "正在載入…");
-  else if (b.failed) box.innerHTML = feedback(2, "讀不到這個專案的資料。服務可能沒在執行，或還是舊版，重新啟動服務後再重新整理。", "error");
+  if (b?.failed) box.innerHTML = feedback(2, "讀不到這個專案的資料。服務可能沒在執行，或還是舊版，重新啟動服務後再重新整理。", "error");
+  else if (!b || !state.view) box.innerHTML = feedback(0, "正在載入…");
   else if (b.project_error || firstSync()) box.innerHTML = ""; // the banner above explains it
   else if (!b.found) {
     box.innerHTML = feedback(5, name ? `找不到「${esc(name)}」這個專案。名稱可能改過，或已經從對照檔 projects.ini 拿掉。` : "網址裡沒有寫是哪個專案。",
