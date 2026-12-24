@@ -12,6 +12,8 @@ from urllib.parse import quote
 
 from .privacy import mask_text
 
+# Raise this when privacy.py gets new rules: every database is then masked again, once.
+MASK_VERSION = 1
 # How long to try again while another program has locked the database.
 WRITE_WAIT_S, READ_WAIT_S = 30, 5
 
@@ -84,8 +86,17 @@ _ADDED_COLUMNS = {
 }
 
 
+# Every column with text from Orca that is masked when it is written. Names of bots and projects,
+# pull requests, statuses and message types are stored as they are.
+_MASKED_COLUMNS = {
+    "items": ("title", "description", "done_means", "links"),
+    "events": ("author", "text"),
+    "syncs": ("error",),
+}
+
+
 def connect(path):
-    """For the sync. Creates the tables, or adds what an older version did not have."""
+    """For the sync and the start. Creates the tables, or brings an older database up to date."""
     conn = sqlite3.connect(path, timeout=WRITE_WAIT_S)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
@@ -96,6 +107,7 @@ def connect(path):
             if name not in have:
                 conn.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, name, decl))
     conn.commit()
+    mask_stored_texts(conn)
     return conn
 
 
@@ -140,16 +152,48 @@ def upsert_item(conn, row, now):
     )
 
 
-def mask_stored_titles(conn):
-    """Mask titles that older versions stored raw; returns how many changed.
+def _mask_links(stored):
+    """The links column is JSON, so its texts are masked one by one. As in sync.parse_links, an
+    address that would have to be masked is no address any more."""
+    try:
+        links = json.loads(stored)
+    except ValueError:  # never written by this program, but it must not stop the rest
+        return mask_text(stored)
+    masked = [{key: value if not isinstance(value, str) or mask_text(value) == value
+               else None if key == "url" else mask_text(value) for key, value in link.items()} for link in links]
+    return stored if masked == links else json.dumps(masked, ensure_ascii=False)
 
-    The upsert alone is not enough: items Orca no longer lists never get one.
-    Nothing is written once every title is masked.
+
+def mask_stored_texts(conn):
+    """Mask what was stored under older rules, also for items Orca no longer has.
+
+    Done once per MASK_VERSION, which is kept in the file. All in one
+    transaction together with that number: an interrupted run leaves everything
+    as it was, and the next start begins again. Returns how many texts changed.
     """
-    raw = [(mask_text(r["title"]), r["number"]) for r in conn.execute("SELECT number, title FROM items")
-           if mask_text(r["title"]) != (r["title"] or "")]
-    conn.executemany("UPDATE items SET title=? WHERE number=?", raw)
-    return len(raw)
+    def done():
+        return conn.execute("PRAGMA user_version").fetchone()[0] >= MASK_VERSION
+
+    if done():
+        return 0
+    changed = 0
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        if not done():  # another process may have been faster
+            for table, columns in _MASKED_COLUMNS.items():
+                for row in conn.execute("SELECT rowid AS id, %s FROM %s" % (", ".join(columns), table)).fetchall():
+                    for column in columns:
+                        old = row[column]
+                        new = old and (_mask_links(old) if column == "links" else mask_text(old))
+                        if new != old:
+                            conn.execute("UPDATE %s SET %s=? WHERE rowid=?" % (table, column), (new, row["id"]))
+                            changed += 1
+            conn.execute("PRAGMA user_version=%d" % MASK_VERSION)
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+    return changed
 
 
 def item_sync_state(conn, number):

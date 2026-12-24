@@ -6,14 +6,19 @@ Orca later prunes it, and served as JSON data (never as HTML).
 import json
 import os
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
 import urllib.error
 import urllib.request
+from contextlib import closing
 from http.server import ThreadingHTTPServer
+from unittest import mock
 
 from dashboard import server, store, sync
+from dashboard.privacy import mask_text
 from dashboard.sync import parse_event, parse_item, parse_links
 from tests.fixtures import FakeCli, ms, raw_event, raw_item
 
@@ -179,41 +184,6 @@ class ContentSyncTest(unittest.TestCase):
             self.assertNotIn(secret.encode(), raw, secret)
         self.assertEqual(self.titles(), {1: "Acorn：~ [id] [hash] [已遮蔽] [id] [id]"})
 
-    def test_old_raw_titles_are_masked_by_the_next_sync_only_once(self):
-        t, old = self.t, "修 %s/x 的 %s" % (HOME, HASH)
-        def cli(*numbers):
-            items = [raw_item(n, "Builder", old, "planned", t) for n in numbers]
-            return FakeCli({"Builder": items}, {n: [raw_event("e1", "made", t, {"status": "planned"})] for n in numbers}, [])
-        sync.run_sync(self.db, cli=cli(1, 2), log=self.log)
-        conn = store.connect(self.db)  # as an older version left it
-        conn.execute("UPDATE items SET title=?", (old,))
-        conn.commit()
-        conn.close()
-
-        # Item 1 is unchanged in Orca; item 2 is no longer listed there.
-        first = cli(1)
-        ok, err = sync.run_sync(self.db, cli=first, log=self.log)
-        self.assertTrue(ok, err)
-        self.assertEqual(self.titles(), {1: "修 ~/x 的 [hash]", 2: "修 ~/x 的 [hash]"})
-        self.assertEqual(first.event_calls, [])  # a masked title does not look like a change
-
-        second = cli(1)
-        sync.run_sync(self.db, cli=second, log=self.log)
-        self.assertEqual(self.titles(), {1: "修 ~/x 的 [hash]", 2: "修 ~/x 的 [hash]"})
-        self.assertEqual(second.event_calls, [])
-        conn = store.connect(self.db)
-        self.assertEqual(store.mask_stored_titles(conn), 0)
-        conn.close()
-
-    def test_old_titles_are_masked_even_when_orca_cannot_be_read(self):
-        conn = store.connect(self.db)
-        store.upsert_item(conn, dict(parse_item(raw_item(1, "Builder", "x", "planned", 1)), title="看 " + HOME), 1)
-        conn.commit()
-        conn.close()
-        ok, _ = sync.run_sync(self.db, cli=FakeCli({}, {}, [], fail={"bots"}), log=self.log)
-        self.assertFalse(ok)
-        self.assertEqual(self.titles(), {1: "看 ~"})
-
     def test_pruned_comments_and_description_are_kept(self):
         evs = self.events()
         sync.run_sync(self.db, cli=FakeCli(self.item(last_event="e4"), {1: evs}, []), log=self.log)
@@ -286,6 +256,125 @@ class ContentSyncTest(unittest.TestCase):
         self.assertEqual(c["content_synced"], 0)
         self.assertIsNone(c["description"])
         self.assertEqual(c["events"], [])
+
+
+class OldTextTest(unittest.TestCase):
+    """New masking rules also reach what was stored before them, once and without losing anything."""
+
+    KEY = "password=" + "dummyPass0"  # and what an older version did not mask
+    LINKS = json.dumps([{"kind": "url", "label": "見 " + KEY, "url": "https://example.com/?token=" + "Dummy0" * 6, "state": None},
+                        {"kind": "pr", "label": "acme/app#5　標題", "url": "https://github.com/acme/app/pull/5", "state": "open"}],
+                       ensure_ascii=False)
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.db = os.path.join(tmp.name, "t.sqlite3")
+        t = ms(2026, 12, 10, 9)
+        items = {"Builder": [raw_item(n, "Builder", "標題 %d" % n, "waiting", t, last_event="e2", links=[{"kind": "pr", "ref": "acme/app#5"}])
+                             for n in (1, 2)]}
+        events = {n: [raw_event("e1", "made", t, {"status": "planned"}), raw_event("e2", "commented", t + 1, {"text": "x"})] for n in (1, 2)}
+        self.cli = lambda: FakeCli({"Builder": items["Builder"][:1]}, events, [])  # Orca no longer has item 2
+        self.assertTrue(sync.run_sync(self.db, cli=FakeCli(items, events, []), log=lambda *_: None)[0])
+        with closing(sqlite3.connect(self.db)) as conn:  # as an older version left it
+            conn.execute("UPDATE items SET title=?, description=?, done_means=?, links=?", ("修 " + HOME + "/x", "a\n" + self.KEY + "\nb",
+                                                                                        "看 " + self.KEY, self.LINKS))
+            conn.execute("UPDATE events SET text=? WHERE kind='commented'", ("貼上 " + self.KEY + "，謝謝",))
+            conn.execute("UPDATE events SET text=NULL, author=? WHERE kind='made'", ("Builder",))
+            conn.execute("INSERT INTO syncs(started_at, finished_at, ok, error) VALUES(1, 2, 0, ?)", ("讀不到 " + HOME + "/x",))
+            conn.execute("PRAGMA user_version=0")
+            conn.commit()
+        self.before = self.dump()
+
+    def dump(self):
+        with closing(sqlite3.connect(self.db)) as conn:
+            return {t: conn.execute("SELECT * FROM %s ORDER BY rowid" % t).fetchall() for t in ("bots", "items", "events", "messages", "syncs")}
+
+    def version(self):
+        with closing(sqlite3.connect(self.db)) as conn:
+            return conn.execute("PRAGMA user_version").fetchone()[0]
+
+    def check_masked(self):
+        after = self.dump()
+        self.assertEqual({t: len(r) for t, r in after.items()}, {t: len(r) for t, r in self.before.items()})
+        text = json.dumps(after, ensure_ascii=False)
+        for secret in ("dummyPass0", "Dummy0Dummy0", HOME):
+            self.assertNotIn(secret, text)
+        with closing(store.connect(self.db)) as conn:
+            for n in (1, 2):
+                c = store.load_item_content(conn, n)
+                self.assertEqual((c["description"], c["done_means"]), ("a\npassword=[已遮蔽]\nb", "看 password=[已遮蔽]"))
+                self.assertEqual(c["links"][0], {"kind": "url", "label": "見 password=[已遮蔽]", "url": None, "state": None})
+                self.assertEqual(c["links"][1], json.loads(self.LINKS)[1])
+                self.assertEqual([e["text"] for e in c["events"]], [None, "貼上 password=[已遮蔽]，謝謝"])
+                self.assertEqual([e["author"] for e in c["events"]][0], "Builder")
+            self.assertEqual({r["title"] for r in store.load_all(conn)["items"]}, {"修 ~/x"})
+            self.assertIn("讀不到 ~/x", {r[0] for r in conn.execute("SELECT error FROM syncs")})
+        return after
+
+    def test_everything_is_masked_at_the_next_start_also_without_orca(self):
+        store.connect(self.db).close()
+        self.check_masked()
+
+    def test_only_the_masked_parts_change(self):
+        store.connect(self.db).close()
+        after = self.dump()
+        for table in ("bots", "messages"):
+            self.assertEqual(after[table], self.before[table])
+        kept = lambda dump: [(r[0], r[1]) + tuple(r[3:12]) for r in dump["items"]]  # all but the texts
+        self.assertEqual(kept(after), kept(self.before))
+        self.assertEqual([r[:7] for r in after["events"]], [r[:7] for r in self.before["events"]])
+
+    def test_a_second_run_changes_nothing(self):
+        store.connect(self.db).close()
+        first = self.check_masked()
+        with closing(sqlite3.connect(self.db)) as conn:
+            conn.row_factory = sqlite3.Row
+            self.assertEqual(store.mask_stored_texts(conn), 0)      # not even looked at again
+            conn.execute("PRAGMA user_version=0")
+            self.assertEqual(store.mask_stored_texts(conn), 0)      # and a masked database is as it should be
+        self.assertEqual(self.dump(), first)
+
+    def test_an_interrupted_run_leaves_everything_as_it_was_and_is_made_up_for(self):
+        for stop in (KeyboardInterrupt, sqlite3.OperationalError):
+            calls = []
+
+            def mask(text):
+                calls.append(text)
+                if len(calls) > 6:
+                    raise stop()
+                return mask_text(text)
+
+            with mock.patch.object(store, "mask_text", mask), self.assertRaises(stop):
+                store.connect(self.db)
+            self.assertEqual((self.dump(), self.version()), (self.before, 0))
+        store.connect(self.db).close()
+        self.check_masked()
+
+    def test_a_killed_process_leaves_everything_as_it_was(self):
+        code = ("import os, sys; sys.path.insert(0, %r); from dashboard import store; real = store.mask_text; n = []\n"
+                "def mask(t):\n    n.append(1)\n    if len(n) > 8: os._exit(9)\n    return real(t)\n"
+                "store.mask_text = mask; store.connect(%r)" % (os.path.dirname(os.path.dirname(os.path.abspath(__file__))), self.db))
+        self.assertEqual(subprocess.run([sys.executable, "-B", "-c", code]).returncode, 9)
+        self.assertEqual((self.dump(), self.version()), (self.before, 0))
+        store.connect(self.db).close()
+        self.check_masked()
+
+    def test_the_first_sync_of_the_new_version_loses_nothing(self):
+        ok, error = sync.run_sync(self.db, cli=self.cli(), log=lambda *_: None)
+        self.assertTrue(ok, error)
+        after = self.dump()
+        self.assertEqual([len(after[t]) for t in ("items", "events", "messages")], [len(self.before[t]) for t in ("items", "events", "messages")])
+        self.assertNotIn("dummyPass0", json.dumps(after))
+
+    def test_odd_stored_values_do_not_stop_it(self):
+        with closing(sqlite3.connect(self.db)) as conn:
+            conn.execute("UPDATE items SET links=NULL, description=NULL, title='' WHERE number=1")
+            conn.execute("UPDATE items SET links=? WHERE number=2", ("{broken " + self.KEY,))
+            conn.commit()
+        store.connect(self.db).close()
+        self.assertEqual(self.version(), store.MASK_VERSION)
+        self.assertNotIn("dummyPass0", json.dumps(self.dump()))
 
 
 class ItemApiTest(unittest.TestCase):

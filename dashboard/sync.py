@@ -221,8 +221,6 @@ def _run(conn, cli, log, workers):
     items_seen = events_added = messages_seen = 0
     errors = []
     try:
-        store.mask_stored_titles(conn)
-        conn.commit()
         cli = cli or OrcaCli()
         bots = cli.bots()
         for b in bots:
