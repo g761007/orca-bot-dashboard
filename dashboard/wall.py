@@ -1,5 +1,5 @@
 """Project wall: one lane per project, open items by status plus closed ones."""
-from .metrics import CLOSED_STATUSES, DAY_MS, OPEN_STATUSES, closed_at, status_since
+from .metrics import CLOSED_STATUSES, DAY_MS, OPEN_STATUSES, closed_at, days_before_ms, status_since
 from .privacy import mask_text
 from .projects import UNCATEGORIZED
 
@@ -27,11 +27,11 @@ def waiting_note(item, events):
 
 
 def in_closed_range(closed_ms, now_ms, closed):
-    """closed: a CLOSED_RANGES key. The boundary (exactly N days ago) is included."""
+    """closed: a CLOSED_RANGES key. The boundary (N days ago at this time) is included."""
     days = CLOSED_RANGES[closed]
     if days is None:
         return True
-    return closed_ms is not None and now_ms - closed_ms <= days * DAY_MS
+    return closed_ms is not None and closed_ms >= days_before_ms(now_ms, days)
 
 
 def _cell(items, limit):

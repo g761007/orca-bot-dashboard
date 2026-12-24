@@ -12,7 +12,7 @@ from dashboard.board import build_board
 from dashboard.metrics import DAY_MS
 from dashboard.projects import ProjectMap
 from dashboard.wall import build_wall
-from tests.fixtures import FakeCli, raw_event, raw_item
+from tests.fixtures import FakeCli, raw_event, raw_item, use_zone
 from tests.test_wall import HOUR, MINUTE, NOW, ev, item
 
 PM = ProjectMap({"Alpha": [], "Beta": [], "Gamma": []})
@@ -43,6 +43,7 @@ class ColumnTest(unittest.TestCase):
         self.assertEqual(list(b["columns"]), ["planned", "in_progress", "waiting", "needs_you", "closed"])
 
     def test_closed_range_and_how_many_are_folded(self):
+        use_zone(self, "Asia/Taipei")
         items = [item(n, "done", closed=NOW - n * HOUR) for n in range(1, 8)] + [
             item(8, "canceled", closed=NOW - 7 * DAY_MS), item(9, "done", closed=NOW - 7 * DAY_MS - MINUTE),
             item(10, "done", closed=NOW - 31 * DAY_MS), item(11, "done", "Beta：x", closed=NOW - HOUR)]

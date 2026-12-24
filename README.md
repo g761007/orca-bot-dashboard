@@ -11,7 +11,7 @@ It collects the work items of every Orca bot on your computer into one list and 
 *Unofficial project; not made, endorsed by or affiliated with the Orca project.*
 
 - The interface is in **Traditional Chinese only** for now. This page gives the labels you need.
-- Dates and periods use **Taipei time (UTC+8)**, whatever the time zone of your computer.
+- Days, weeks, months and all times follow the **time zone of your computer**.
 - Tested with **Orca 1.4.321** on macOS. Other systems were not tested.
 
 ## Requirements

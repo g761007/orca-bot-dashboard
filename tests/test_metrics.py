@@ -1,11 +1,12 @@
 import unittest
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from functools import partial
+from unittest import mock
 
 from dashboard import metrics
 from dashboard.metrics import DAY_MS, is_stalled, period_bounds, status_since
 from dashboard.projects import ProjectMap
-from tests.fixtures import BOTS, ms
+from tests.fixtures import BOTS, ms, use_zone
 
 HOUR = 3600000
 build_view = partial(metrics.build_view, project_map=ProjectMap({"Acorn": [], "Birch": []}))
@@ -22,6 +23,9 @@ def ev(eid, at, to, frm=None, kind="status"):
 
 
 class PeriodTest(unittest.TestCase):
+    def setUp(self):
+        use_zone(self, "Asia/Taipei")
+
     def test_week_is_monday_to_sunday(self):
         # 2026-12-20 is a Sunday; its week starts Monday 12-14.
         self.assertEqual(period_bounds("week", date(2026, 12, 20)), (date(2026, 12, 14), date(2026, 12, 21)))
@@ -48,6 +52,74 @@ class PeriodTest(unittest.TestCase):
         v = build_view(data, ms(2026, 12, 31, 23), "month", date(2026, 12, 31))
         self.assertEqual(v["counts"]["created"], 2)
         self.assertEqual({r["number"] for r in v["items"] if r["created_in_period"]}, {1, 3})
+
+
+def utc(*args):
+    return int(datetime(*args, tzinfo=timezone.utc).timestamp() * 1000)
+
+
+class LocalZoneTest(unittest.TestCase):
+    # Clock changes of 2025: rules for later years can still change.
+    # (zone, day, its first moment, the first moment of the next day, both in UTC)
+    DAYS = (
+        ("Asia/Taipei", date(2026, 12, 17), utc(2026, 12, 16, 16), utc(2026, 12, 17, 16)),
+        ("UTC", date(2026, 12, 17), utc(2026, 12, 17), utc(2026, 12, 18)),
+        ("America/New_York", date(2025, 3, 9), utc(2025, 3, 9, 5), utc(2025, 3, 10, 4)),    # 23 hours
+        ("America/New_York", date(2025, 11, 2), utc(2025, 11, 2, 4), utc(2025, 11, 3, 5)),  # 25 hours
+        ("America/Havana", date(2025, 3, 9), utc(2025, 3, 9, 5), utc(2025, 3, 10, 4)),      # has no 00:00
+        ("America/Havana", date(2025, 11, 2), utc(2025, 11, 2, 4), utc(2025, 11, 3, 5)),    # has 00:00 twice
+    )
+
+    def test_items_just_before_and_after_midnight(self):
+        for zone, day, start, end in self.DAYS:
+            with self.subTest(zone=zone, day=day):
+                use_zone(self, zone)
+                times = [start - 1, start, end - 1, end]
+                data = {"bots": ["Nova"], "events": {}, "messages": [], "syncs": [], "items": [
+                    item(n, "Nova", "done", at, closed=at) for n, at in enumerate(times, 1)]}
+                v = build_view(data, end + 5 * HOUR, "day", day)
+                self.assertEqual((v["period"]["start"], v["period"]["end"]), (start, end))
+                self.assertEqual([r["number"] for r in v["items"] if r["created_in_period"]], [2, 3])
+                self.assertEqual([r["number"] for r in v["items"] if r["closed_in_period"]], [2, 3])
+                # The chart has the item before midnight on the day before.
+                self.assertEqual([b["opened"].get("Nova", 0) for b in v["trend"]["buckets"][-2:]], [1, 2])
+                self.assertEqual([b["closed"].get("Nova", 0) for b in v["trend"]["buckets"][-2:]], [1, 2])
+
+    def test_every_day_starts_right_after_the_day_before(self):
+        for zone in sorted({z for z, *_ in self.DAYS}):
+            use_zone(self, zone)
+            for n in range(365):
+                day = date(2025, 1, 1) + timedelta(days=n)
+                start = metrics.date_start_ms(day)
+                self.assertEqual((metrics.local_date(start - 1), metrics.local_date(start)),
+                                 (day - timedelta(days=1), day), zone)
+
+    def test_week_and_month_with_a_clock_change(self):
+        use_zone(self, "America/New_York")
+        data = {"bots": [], "events": {}, "messages": [], "syncs": [], "items": []}
+        for kind, day, start, end in (
+            ("week", date(2025, 3, 9), utc(2025, 3, 3, 5), utc(2025, 3, 10, 4)),
+            ("month", date(2025, 3, 20), utc(2025, 3, 1, 5), utc(2025, 4, 1, 4)),
+            ("month", date(2025, 11, 20), utc(2025, 11, 1, 4), utc(2025, 12, 1, 5)),
+        ):
+            p = build_view(data, utc(2026, 12, 17), kind, day)["period"]
+            self.assertEqual((p["start"], p["end"]), (start, end), (kind, day))
+
+    def test_days_before_keeps_the_time_on_the_clock(self):
+        use_zone(self, "America/New_York")
+        self.assertEqual(metrics.days_before_ms(utc(2025, 3, 11, 16) + 7, 7), utc(2025, 3, 4, 17) + 7)
+        self.assertEqual(metrics.days_before_ms(utc(2025, 11, 5, 17), 7), utc(2025, 10, 29, 16))
+        use_zone(self, "Asia/Taipei")
+        self.assertEqual(metrics.days_before_ms(ms(2026, 12, 17, 12), 30), ms(2026, 12, 17, 12) - 30 * DAY_MS)
+
+    def test_the_page_is_told_the_zone(self):
+        for tz, name in (("Europe/Paris", "Europe/Paris"), (":/usr/share/zoneinfo/Asia/Tokyo", "Asia/Tokyo"), ("", "UTC")):
+            with mock.patch.dict("os.environ", {"TZ": tz}):
+                self.assertEqual(metrics.local_zone(), name)
+        with mock.patch.dict("os.environ"), \
+                mock.patch("os.path.realpath", return_value="/var/db/timezone/zoneinfo/America/New_York"):
+            metrics.os.environ.pop("TZ", None)
+            self.assertEqual(metrics.local_zone(), "America/New_York")
 
 
 class StallTest(unittest.TestCase):
@@ -81,6 +153,7 @@ class StatusSinceTest(unittest.TestCase):
 
 class BuildViewTest(unittest.TestCase):
     def setUp(self):
+        use_zone(self, "Asia/Taipei")
         self.now = ms(2026, 12, 17, 12)
         d = DAY_MS
         self.data = {

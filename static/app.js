@@ -13,7 +13,6 @@ const STATUS = {
 const OPEN = ["planned", "in_progress", "waiting", "needs_you"];
 const CLOSED = ["done", "canceled"];
 const PAGE_SIZE = 10;
-const TZ = "Asia/Taipei";
 
 const state = {
   kind: "month", anchor: null, trend: "period", view: null,
@@ -21,15 +20,19 @@ const state = {
   sort: { key: "last_activity_at", dir: 1 }, page: 0, projAll: false,
   tab: tabFromPath(), wall: null, wallBot: "", wallClosed: "7",
   boardProject: projectFromUrl(), board: null,
+  zone: undefined, // the server's time zone; undefined means the browser's own
 };
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
 const parts = (ms) => {
   const o = {};
-  for (const p of new Intl.DateTimeFormat("en-US", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(ms))) o[p.type] = p.value;
+  for (const p of new Intl.DateTimeFormat("en-US", { timeZone: state.zone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(ms))) o[p.type] = p.value;
   return o;
 };
+function knownZone(name) {
+  try { new Intl.DateTimeFormat("en-US", { timeZone: name }); return name; } catch (e) { return undefined; }
+}
 const fmtDate = (ms) => { if (ms == null) return "未知"; const p = parts(ms); return `${p.month}/${p.day}`; };
 const fmtDateTime = (ms) => { if (ms == null) return "未知"; const p = parts(ms); return `${p.month}/${p.day} ${p.hour}:${p.minute}`; };
 function fmtDur(ms) {
@@ -50,6 +53,7 @@ async function loadView() {
   const [res] = await Promise.all([fetch(`/api/view?${q}`), state.tab === "wall" ? fetchWall() : state.tab === "board" ? fetchBoard() : null]);
   state.view = await res.json();
   state.anchor = state.view.period.anchor;
+  state.zone = knownZone(state.view.zone);
   render();
 }
 
@@ -97,7 +101,7 @@ function renderSyncLine(syncing) {
   if (!s) return;
   let txt = s.last_ok_at ? `${fmtDateTime(s.last_ok_at)} 同步` : "等待首次同步";
   if (syncing) txt += "　·　同步中…";
-  el.textContent = `${txt}　·　台北時間`;
+  el.textContent = `${txt}　·　本機時間`;
   el.classList.toggle("stale", !!s.last_error);
   const banner = $("banner");
   if (s.last_error) {

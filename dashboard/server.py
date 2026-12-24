@@ -88,6 +88,7 @@ def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH):
                 finally:
                     conn.close()
                 view["sync"]["syncing"] = sync.is_syncing()
+                view["zone"] = metrics.local_zone()
                 view["project_error"] = project_error
                 view["project_file_missing"] = bool(project_map) and not project_map.names
                 return self._send(200, view)

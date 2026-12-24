@@ -1,14 +1,13 @@
-"""Pure functions that turn stored rows into the page's view model."""
-from datetime import date, datetime, timedelta, timezone
+"""Functions that turn stored rows into the page's view model.
+
+Days, weeks and months are those of the computer's own time zone. A naive
+datetime means exactly that, and also knows days of 23 or 25 hours.
+"""
+import os
+from datetime import date, datetime, timedelta
 
 from .privacy import mask_text, pr_url
 from .projects import UNCATEGORIZED
-
-try:
-    from zoneinfo import ZoneInfo
-    TZ = ZoneInfo("Asia/Taipei")
-except Exception:  # Taiwan has no DST; a fixed offset is equivalent
-    TZ = timezone(timedelta(hours=8), "Asia/Taipei")
 
 OPEN_STATUSES = ("planned", "in_progress", "waiting", "needs_you")
 CLOSED_STATUSES = ("done", "canceled")
@@ -16,16 +15,33 @@ ALL_STATUSES = OPEN_STATUSES + CLOSED_STATUSES
 DESIGN_BOT_ORDER = ("Nexus", "Nova", "Atlas", "Muse", "Scout", "Builder",
                     "Critic", "Sentinel", "Watchdog", "Librarian")
 STALL_DAYS = 3
-DAY_MS = 86400000
+DAY_MS = 86400000  # for time that has passed; a calendar day can be shorter or longer
 
 
 # --- time helpers -----------------------------------------------------------
+def local_zone():
+    """Name of the zone the functions below use, such as "Europe/Paris".
+
+    The page shows its times in this zone, so both agree on the day. A name the
+    browser does not know makes the page use the browser's own zone.
+    """
+    tz = os.environ.get("TZ")
+    path = os.path.realpath("/etc/localtime") if tz is None else tz.lstrip(":") or "UTC"
+    return path.rpartition("zoneinfo/")[2]
+
+
 def local_date(ms):
-    return datetime.fromtimestamp(ms / 1000, TZ).date()
+    return datetime.fromtimestamp(ms / 1000).date()
 
 
 def date_start_ms(d):
-    return int(datetime(d.year, d.month, d.day, tzinfo=TZ).timestamp() * 1000)
+    return int(datetime(d.year, d.month, d.day).timestamp() * 1000)
+
+
+def days_before_ms(ms, days):
+    """The same time on the clock, `days` calendar days earlier."""
+    seconds, rest = divmod(ms, 1000)
+    return int((datetime.fromtimestamp(seconds) - timedelta(days=days)).timestamp()) * 1000 + rest
 
 
 def _add_months(d, n):
