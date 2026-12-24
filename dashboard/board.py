@@ -1,4 +1,4 @@
-"""Project board: one project, one column of cards per status.
+"""Single project: one column of cards per status.
 
 Which items are shown, their order and the filters come from the wall, so the
 two pages cannot disagree. This adds what a card has room for and a lane has not.

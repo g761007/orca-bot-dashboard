@@ -133,7 +133,7 @@ a[target]{white-space:nowrap}
 .decision .open{font-size:var(--base)}
 .decision .clock{padding:5px 8px;font-size:var(--small)}
 
-/* ---- project wall ---- */
+/* ---- project board ---- */
 .wgrid{display:grid;grid-template-columns:minmax(0,1.29fr) var(--wcols);border-bottom:var(--border)}
 .wgrid>div{padding:var(--s1)}
 .whead{position:sticky;top:0;z-index:2;align-items:center;background:var(--bg);color:var(--dim);font-size:var(--control);font-weight:600}
@@ -162,7 +162,7 @@ a[target]{white-space:nowrap}
 .tilecards{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:var(--s1) var(--s3);margin-top:var(--s2)}
 .tilecards .ticket{margin:0;background:var(--bg)}
 
-/* ---- project board ---- */
+/* ---- single project ---- */
 .bcols{display:grid;grid-template-columns:repeat(5,minmax(228px,1fr));align-items:start;gap:var(--s3)}
 .bcol{padding:10px;border-radius:20px;background:color-mix(in srgb,var(--subtle) 65%,var(--bg))}
 .bcol h2{display:flex;align-items:center;justify-content:space-between;gap:var(--s2);margin:0 0 10px;padding:2px;font-size:16px}

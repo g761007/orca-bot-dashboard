@@ -1,5 +1,5 @@
 "use strict";
-// Project wall (/wall): one lane per project, one column per status, from
+// Project board (/board): one lane per project, one column per status, from
 // /api/wall. Loaded before app.js; uses its helpers (esc, botTag, pill…) at
 // call time. Titles and notes are untrusted: every value goes through esc().
 
@@ -8,7 +8,15 @@ const WALL_COLUMNS = [["needs_you", 2.38], ["waiting", 2.4], ["in_progress", 2.4
 const wallUi = { folded: new Set(), expanded: new Set(), idle: new Set() };
 
 // ---------------------------------------------------------------- pages
-const tabFromPath = () => ({ "/wall": "wall", "/project": "board" }[location.pathname] || "overview");
+const tabFromPath = () => ({ "/board": "wall", "/wall": "wall", "/project": "board" }[location.pathname] || "overview");
+
+// The project board was at /wall before. The server redirects that address, but a tab still has it
+// in its history, and going back there asks no server.
+function currentAddress(href) {
+  const url = new URL(href);
+  if (url.pathname === "/wall") url.pathname = "/board";
+  return url.href;
+}
 
 function showPane() {
   document.body.dataset.tab = state.tab;
@@ -29,6 +37,8 @@ function showTitle(title) {
 
 // Shows what the address says, after a click on a data-nav link or back/forward.
 async function route() {
+  const address = currentAddress(location.href);
+  if (address !== location.href) history.replaceState(null, "", address);
   const tab = tabFromPath(), project = projectFromUrl();
   if (tab === state.tab && project === state.boardProject) return;
   if (dialog.open) dialog.close(); // it belongs to the page being left
@@ -166,8 +176,9 @@ document.addEventListener("click", (e) => {
   if (link && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
     e.preventDefault();
     if (dialog.open) dialog.close();
-    if (link.href === location.href) return;
-    history.pushState(null, "", link.href);
+    const address = currentAddress(link.href);
+    if (address === location.href) return;
+    history.pushState(null, "", address);
     scrollTo(0, 0);
     return route();
   }

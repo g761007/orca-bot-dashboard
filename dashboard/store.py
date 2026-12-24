@@ -316,7 +316,7 @@ def load_all(conn):
         items.append(d)
     events = {}
     for r in conn.execute(
-        # The only event text loaded here: why an item was set to waiting (project wall).
+        # The only event text loaded here: why an item was set to waiting (project board).
         "SELECT item_number, event_id, kind, actor_kind, at, from_status, to_status, author, "
         "CASE WHEN kind='status' AND to_status='waiting' THEN text END AS note "
         "FROM events ORDER BY item_number, at, event_id"

@@ -43,9 +43,9 @@
     "page.tabs": "Pages",
     "page.overview_tab": "Overview",
     "page.overview": "Team overview",
-    "page.wall": "Project wall",
-    "page.to_wall": "‹ Project wall",
-    "page.project": "Project",
+    "page.wall": "Project board",
+    "page.to_wall": "‹ Project board",
+    "page.project": "Single project",
     "page.not_found": "Project not found",
     "page.switch": "Switch project",
     "page.more": "More",
@@ -93,7 +93,7 @@
     "server.ini_unreadable": "the file cannot be opened ({reason})",
 
     "projects.none": "No project",
-    "projects.problem": "There is a problem in projects.ini: {reason}. Fix the file, save it and reload this page. Until then the overview shows every item under “No project”, and the project wall and the boards stay empty.",
+    "projects.problem": "There is a problem in projects.ini: {reason}. Fix the file, save it and reload this page. Until then the overview shows every item under “No project”, and the project board and the pages of single projects stay empty.",
     "projects.missing": "Projects are named after the repository of the pull request; items without a pull request are under “No project”. To use your own names, copy projects.example.ini to projects.ini, edit it and reload this page.",
 
     "filter.bot": "Bot",
@@ -215,7 +215,7 @@
     "card.closed": "Closed {time}",
     "card.updated": "Last update {time}",
     "card.also": "Also in {projects}",
-    "card.board": "Open the {name} board",
+    "card.board": "Open {name}",
 
     "wall.projects": "Projects · {n}",
     "wall.open": "{n} open",
@@ -234,7 +234,7 @@
     "wall.closed_all": "{n} closed in total",
     "wall.last_closed": "last closed {date}",
     "wall.last_unknown": "last closed: time unknown",
-    "wall.unreadable": "The project wall could not be loaded. The dashboard may have stopped, or an older version of it is still running. Restart it, then reload this page.",
+    "wall.unreadable": "The project board could not be loaded. The dashboard may have stopped, or an older version of it is still running. Restart it, then reload this page.",
 
     "board.open": "{n} open",
     "board.column": {"one": "{status}: {n} item", "other": "{status}: {n} items"},
@@ -246,7 +246,7 @@
     "board.none_closed": "No closed items",
     "board.missing": "There is no project “{name}”. It may have been renamed, or removed from projects.ini.",
     "board.no_name": "The address does not say which project.",
-    "board.back": "Back to the project wall",
+    "board.back": "Back to the project board",
     "board.unreadable": "This project could not be loaded. The dashboard may have stopped, or an older version of it is still running. Restart it, then reload this page.",
 
     "item.heading": "Item",

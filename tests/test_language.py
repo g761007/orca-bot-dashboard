@@ -18,6 +18,11 @@ def read(name):
         return f.read()
 
 
+def document(name):
+    with open(os.path.join(os.path.dirname(STATIC), name), encoding="utf-8") as f:
+        return f.read()
+
+
 def load():
     found = {}
     for name in sorted(os.listdir(os.path.join(STATIC, "words"))):
@@ -79,7 +84,7 @@ class WordsTest(unittest.TestCase):
         self.assertEqual({k for k in JA if JA[k] == ZH[k]} - same, set())
         self.assertEqual({k for k in ZH if KANA_RE.search(ZH[k])}, set())
         for key, text in JA.items():
-            for ch in CJK_RE.findall(text.replace("[專案]", "")):
+            for ch in CJK_RE.findall(text.replace("[專案]", "").replace("個別", "")):  # a Japanese word, too
                 self.assertTrue(ch.encode("cp932", "ignore"), (key, ch))  # no character that Japanese does not have
                 # characters that Japanese writes in another way today
                 self.assertNotIn(ch, "專圖國會發學實對讀顯舊單關當變應體區經續處總覽圍號條點擇將請還這沒裡說個們為與從讓嗎", (key, ch))
@@ -119,6 +124,47 @@ class WordsTest(unittest.TestCase):
         self.assertEqual(set(loaded), set(LANGUAGES))
         for tag in loaded:
             self.assertIn('lang="%s"' % tag, re.search("<noscript>.*?</noscript>", PAGE, re.S).group())
+
+
+class PageNamesTest(unittest.TestCase):
+    """The page of all projects and the page of one project: nobody may take one for the other."""
+
+    ALL = {"en": "Project board", "ja": "プロジェクトボード", "zh-Hant-TW": "專案看板"}
+    ONE = {"en": "Single project", "ja": "個別プロジェクト", "zh-Hant-TW": "單一專案"}
+    READMES = {"en": "README.md", "ja": "README.ja.md", "zh-Hant-TW": "README.zh-TW.md"}
+
+    def texts(self):
+        """Everything of the interface and the documents that a reader sees, by its place."""
+        found = {(tag, key): " ".join(forms(entry)) for tag, language in LANGUAGES.items() for key, entry in language["words"].items()}
+        found.update(ENGLISH)
+        found.update((name, document(name)) for name in [*self.READMES.values(), "docs/DESIGN.md", "projects.example.ini", "static/index.html"])
+        return found
+
+    def test_the_old_names_are_gone(self):
+        old = re.compile(r"project[\s-]*wall|專案\s*牆|プロジェクト\s*一覧", re.I)
+        self.assertEqual({place: old.findall(text) for place, text in self.texts().items() if old.search(text)}, {})
+
+    def test_a_board_is_always_the_project_board(self):
+        # "Board" alone was the page of one project, and "wall" the page of all. Files and code keep these names.
+        code = re.compile(r"```.*?```|`[^`]*`|<!--.*?-->|<script.*?</script>|(?:src|srcset|href|id|data-[\w-]+)=\"[^\"]*\"", re.S)
+        names = re.compile("|".join(self.ALL.values()) + "|ダッシュボード", re.I)
+        alone = re.compile(r"\b(?:boards?|walls?)\b|看板|牆|ボード|ウォール", re.I)
+        for place, text in self.texts().items():
+            self.assertEqual(alone.findall(names.sub("", code.sub("", text))), [], place)
+
+    def test_the_two_pages_never_share_a_word(self):
+        for tag, language in LANGUAGES.items():
+            words = language["words"]
+            self.assertEqual((words["page.wall"], words["page.project"]), (self.ALL[tag], self.ONE[tag]))
+            self.assertNotEqual(words["page.wall"].casefold(), words["page.project"].casefold(), tag)
+            self.assertEqual(words["page.to_wall"], "‹ " + words["page.wall"], tag)
+
+    def test_the_documents_use_the_names_of_the_pages(self):
+        for tag, name in self.READMES.items():
+            headings = re.findall(r"^### (.+?)[,，、] ?`/(\w+)", document(name), re.M)
+            self.assertEqual([h for h in headings if h[1]], [(self.ALL[tag], "board"), (self.ONE[tag], "project")], name)
+        for names in (self.ALL, self.ONE):
+            self.assertIn("| %s | %s | %s |" % (names["en"], names["zh-Hant-TW"], names["ja"]), document("docs/DESIGN.md"))
 
 
 if __name__ == "__main__":

@@ -232,8 +232,9 @@ class WallApiTest(unittest.TestCase):
             week = json.loads(self.get("/api/wall?bot=" + bot))["week"]
             self.assertEqual(sum(n or 0 for n in week["entered"]["waiting"]), waiting, bot)
 
-    def test_wall_url_serves_the_page(self):
-        self.assertEqual(self.get("/wall"), self.get("/"))
+    def test_board_url_serves_the_page(self):
+        self.assertEqual(self.get("/board"), self.get("/"))
+        self.assertEqual(self.get("/wall?closed=30"), self.get("/"))  # its address before leads there
 
     def test_bad_query_falls_back_to_7_days(self):
         self.assertEqual(json.loads(self.get("/api/wall?closed=999"))["closed"], "7")

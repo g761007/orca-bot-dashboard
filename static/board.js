@@ -1,5 +1,5 @@
 "use strict";
-// Project board (/project?name=...): one project, one column per status, from
+// Single project (/project?name=...): one project, one column per status, from
 // /api/board. Loaded after wall.js and shares its filters, "N more" state and
 // focus handling; uses app.js helpers at call time. Titles and notes are
 // untrusted: every value goes through esc().
@@ -85,7 +85,7 @@ function renderBoard() {
   else if (b.project_error || firstSync()) box.innerHTML = ""; // the banner above explains it
   else if (!b.found) {
     box.innerHTML = feedback(5, name ? tHtml("board.missing", { name: safeHtml(own(name)) }) : tHtml("board.no_name"),
-      "", `<a href="/wall" data-nav data-fk="board|back">${tHtml("board.back")}</a>`);
+      "", `<a href="/board" data-nav data-fk="board|back">${tHtml("board.back")}</a>`);
   } else {
     const counts = Object.fromEntries(PRIORITY.map((s) => [s, b.columns[s].count]));
     $("projectinfo").innerHTML = `${mixBar(counts)}<small>${tHtml("board.open", { n: PRIORITY.reduce((n, s) => n + counts[s], 0) })}</small>`;

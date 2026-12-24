@@ -79,11 +79,11 @@ An item is **Planned**, **In progress**, **Waiting**, **Needs you**, **Done** or
 - "Unknown" means the data is not enough to tell. Nothing is estimated.
 - Work without an item is not counted.
 
-### Project wall, `/wall`
+### Project board, `/board`
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/en/wall-dark.png">
-  <img src="docs/screenshots/en/wall.png" alt="Project wall: one row per project, one column per status">
+  <img src="docs/screenshots/en/wall.png" alt="Project board: one row per project, one column per status">
 </picture>
 
 - One row per project, one column per status. Projects with items that need you come first.
@@ -91,13 +91,13 @@ An item is **Planned**, **In progress**, **Waiting**, **Needs you**, **Done** or
 - Closed items show the last 7 days; you can choose 30 days or all.
 - The coloured bar under a project name divides its open items by status.
 - Projects without open items are at the bottom.
-- Click a project name to open its board. Click an item to read it.
+- Click a project name to open that project on its own page. Click an item to read it.
 
-### Project board, `/project?name=<project>`
+### Single project, `/project?name=<project>`
 
-One project with a column per status. Cards that need you show the question; waiting cards show the reason; other open cards show the first sentence of the latest comment, or of the description. You can bookmark the address. The board is for reading only: cards cannot be moved, and nothing is written to Orca.
+One project with a column per status. Cards that need you show the question; waiting cards show the reason; other open cards show the first sentence of the latest comment, or of the description. You can bookmark the address. The page is for reading only: cards cannot be moved, and nothing is written to Orca.
 
-Card titles on the wall and the board leave out the project name at the start and, in closing parentheses, some working terms such as "Draft PR" or "不合併" (do not merge). Most of these terms are Chinese. The full title is in the item window. The terms are in `_WORK` in `dashboard/text.py`.
+Card titles on the project board and on the page of a single project leave out the project name at the start and, in closing parentheses, some working terms such as "Draft PR" or "不合併" (do not merge). Most of these terms are Chinese. The full title is in the item window. The terms are in `_WORK` in `dashboard/text.py`.
 
 ### Bots
 
@@ -137,7 +137,7 @@ Cedar =
 - When one step finds two projects, the item appears in both. Totals count it once.
 - Latin names ignore case and match whole words only: `Cedar` does not match `Cedarwood`, and `Birch` does not match `birch-app`. Chinese and Japanese names match anywhere in the title, because these languages have no spaces between words. Only a name in katakana has to be a whole word: `メモ` does not match `メモリ`.
 - Save the file and reload the page. No restart or sync is needed, and older items change too.
-- If the file has a mistake, a red message on the page names the line or the name. Until it is fixed, the wall and the boards stay empty and the overview puts everything under "No project".
+- If the file has a mistake, a red message on the page names the line or the name. Until it is fixed, the project board and the pages of single projects stay empty and the overview puts everything under "No project".
 
 `projects.ini` is ignored by Git, so your project names stay out of commits.
 
@@ -151,7 +151,7 @@ Cedar =
   - named values that look like a secret, such as `password=…`, `secret: …`, `api_key = …`, `--password …` or `password is …`
 - **Do not put keys or passwords into items all the same.** Masking works by pattern and misses, for example, a password without any digit. If one got into an item, replace it: deleting it in Orca does not delete it here. Project names, repository names and everything else in the text are stored as they are.
 - **Your pictures:** files in `avatars/` are only read, never changed, copied or sent anywhere.
-- **In the browser:** the page itself stores only your choice of a language, and of light or dark while it differs from your system. Your browser's history keeps the addresses and titles of the pages, and the address of a project board holds the project name. If your browser syncs its history, that goes to your other devices too.
+- **In the browser:** the page itself stores only your choice of a language, and of light or dark while it differs from your system. Your browser's history keeps the addresses and titles of the pages, and the address of a single project holds its name. If your browser syncs its history, that goes to your other devices too.
 - **It stays on this computer:** the dashboard sends nothing over the network. It runs the local `orca` command with read commands only (`bot list`, `bot chats`, `bot item list`, `bot item show`, `orchestration inbox`), and the pages load nothing from other sites. Links to pull requests open GitHub when you click them.
 - **Who can open it:** it listens on `127.0.0.1` only, so other computers cannot reach it. Other websites that you open cannot read the pages, start a sync in the background or show the dashboard inside themselves. There is no login: while it runs, every account on this computer can open the pages. The database can only be read by your own account (file mode 0600), but it is not encrypted.
 - **How to delete it:** stop the dashboard and delete the `data/` folder (or the file you chose with `DB`, together with the `-wal` and `-shm` files beside it). The next sync only brings back what Orca still has.
@@ -174,7 +174,7 @@ How the pages are designed, which files hold the colours and the words, and how 
 - **The last sync failed:** usually Orca is not running. The page keeps showing the last good data. Open Orca and reload the page, or run `make sync` to see the message.
 - **There is a problem in projects.ini:** fix the line named in the message, save and reload.
 - **… could not be loaded:** the dashboard is not running, or it was updated but not restarted. Restart it and reload.
-- **Project not found:** the project was renamed or removed in `projects.ini`. Open it again from the wall.
+- **Project not found:** the project was renamed or removed in `projects.ini`. Open it again from the project board.
 - **A bot does not show my picture:** the file name must be exactly the bot's name, with the same capital letters, and the file a real PNG, JPEG or WebP of at most 2 MB. Reload the page after adding it.
 - **The port is taken:** choose another one with `make start PORT=<port>`.
 - **Start over:** stop the dashboard, delete `data/`, and run `make sync`. What Orca has already removed does not come back.
