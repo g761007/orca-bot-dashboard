@@ -46,6 +46,9 @@ _URL_PASSWORD_RE = re.compile(
 
 # A named value: password=..., "apiKey": "...", --token ... It has to look like a secret, so it needs
 # a digit, and must not be a placeholder, code, a path, a file name, a version or a date.
+# "KEY= OTHER=1" sets KEY to nothing, so an equals sign has a space on both sides or on none.
+_SEPARATOR = (r"[\"'`*_]{0,3}(?:[ \t]*(?::=|=>|[:：])[ \t]*|[ \t]+[=＝][ \t]+|[=＝])"
+              r"(?:[*_]{1,3}[ \t]*)?[\"'`]{0,3}")
 _CHAR = r"[A-Za-z0-9._~!@#$%^*+=/:?\-]"
 _VALUE = (
     r"(?![$<{*%.~/\[(])"
@@ -59,11 +62,10 @@ _REST = r"(?:" + _CHAR + r"|&(?!\w+=))"  # "&next=" begins another value
 _NAMED_RE = re.compile(
     r"((?:(?i:password|passwd|passphrase|pwd|secret|api[_\- ]?key"
     r"|(?:access|secret|account|private|client)[_\-]?(?:access[_\-]?)?key"
-    r"|(?:access|auth|refresh|session|id)[_\-]?token)|密碼|密码|口令|金鑰)"
-    r"[\"'`*_]{0,3}[ \t]*(?::=|=>|[:=：＝])[ \t]*[\"'`*_]{0,3}[ \t]*[\"'`]?"
+    r"|(?:access|auth|refresh|session|id)[_\-]?token)|密碼|密码|口令|金鑰)" + _SEPARATOR +
     r"|--(?i:password|passwd|api-key|secret|client-secret)[ \t]+[\"']?)" + _VALUE + _REST + r"{6,}(?<![.:!?])")
 _TOKEN_VALUE_RE = re.compile(
-    r"((?<![A-Za-z])(?i:token)[\"'`]?[ \t]*[:=][ \t]*[\"'`]?|--(?i:token)[ \t]+[\"']?)"
+    r"((?<![A-Za-z])(?i:token)" + _SEPARATOR + r"|--(?i:token)[ \t]+[\"']?)"
     r"(?=[^\s]{0,200}[A-Za-z])" + _VALUE + _REST + r"{20,}(?<![.:!?])")
 
 _HOME_RE = re.compile(r"/(?:Users|home)/[^/\s]+")

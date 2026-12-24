@@ -76,6 +76,8 @@ password=password, pwd=pwd, secret=secret
 password=os.environ["DB_PASSWORD1"], api_key=config.db1.key, secret=settings.SECRET_KEY_2
 password = getpass2("Password: "), secret=sha256(value), token=make_token_v2(user)
 password=$DB_PASS1 api_key=${KEY_2} secret=<SECRET_1> token={{token1}} password=****1234
+cd app && MAPS_API_KEY=  BUILD_CACHE_DIR=/tmp/run-7/out make test
+export DB_PASSWORD= DB_HOST=db1.example.com SECRET= PORT=8080 TOKEN= NAME=long-enough-name-with-7
 max_tokens=200000, token_count: 123456789012345678901234, tokens: 1500
 secret: projects/123456/secrets/deploy-key/versions/7
 password: secrets1.yaml, private_key: ~/.ssh/id_ed25519, api_key: https://example.com/v2/keys/1
