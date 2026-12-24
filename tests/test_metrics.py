@@ -233,8 +233,6 @@ class BuildViewTest(unittest.TestCase):
 
     def test_attention(self):
         a = build_view(self.data, self.now, "month")["attention"]
-        self.assertEqual(a["needs_you"]["count"], 1)
-        self.assertEqual(a["needs_you"]["max_wait"], 2 * DAY_MS)
         # Item 2's last event is 4 days old; item 1 moved 2 days ago; item 3 one day ago.
         self.assertEqual(a["stalled"]["count"], 1)
         self.assertEqual(a["stalled"]["max_age"], 4 * DAY_MS)

@@ -322,8 +322,6 @@ def build_view(data, now_ms, kind="month", anchor=None, trend="period", project_
                                     -sum(m["cells"].values()), m["name"]))
 
     # needs attention
-    needs = [r for r in open_rows if r["status"] == "needs_you"]
-    needs_waits = [now_ms - r["status_since"] for r in needs if r["status_since"]]
     stalled = [r for r in open_rows if r["stalled"]]
     stall_ages = [now_ms - r["last_activity_at"] for r in stalled]
     msgs = data["messages"]
@@ -333,13 +331,10 @@ def build_view(data, now_ms, kind="month", anchor=None, trend="period", project_
         key=lambda m: m["created_at"] or 0,
     )
     attention = {
-        "needs_you": {"count": len(needs), "max_wait": max(needs_waits) if needs_waits else None,
-                      "unknown_waits": len(needs) - len(needs_waits)},
         "stalled": {"count": len(stalled), "max_age": max(stall_ages) if stall_ages else None,
                     "days": STALL_DAYS},
         "undelivered": {
             "count": len(undelivered),
-            "max_age": max((now_ms - m["created_at"] for m in undelivered if m["created_at"]), default=None),
             "rows": [{"bot": m["from_bot"] or "未知", "created_at": m["created_at"],
                       "type": m["type"]} for m in undelivered],
         },
@@ -370,7 +365,6 @@ def build_view(data, now_ms, kind="month", anchor=None, trend="period", project_
         "last_ok_at": last_ok["finished_at"] if last_ok else None,
         "last_attempt_at": last_done["finished_at"] if last_done else None,
         "last_error": last_done["error"] if last_done and not last_done["ok"] else None,
-        "never_synced": last_done is None,
     }
 
     next_anchor = shift_anchor(kind, anchor, 1)

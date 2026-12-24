@@ -15,7 +15,8 @@ function spark(days, values, label) {
   const lines = runs.filter((r) => r.length > 1).map((r) =>
     `<path class="area" d="M${r[0][0]} 30L${r.join(" ")}L${r.at(-1)[0]} 30Z"/><polyline points="${r.join(" ")}"/>`);
   const last = values.findLastIndex((v) => v != null);
-  const dots = runs.filter((r) => r.length === 1).map((r) => r[0]).concat([point(values[last], last)]);
+  const dots = runs.filter((r) => r.length === 1).map((r) => r[0]);
+  if (runs.filter((r) => r.length).at(-1).length > 1) dots.push(point(values[last], last)); // the newest day
   return `<svg class="spark" viewBox="0 0 84 32" role="img" aria-label="${esc(`${label}：${daysText(days, values)}`)}">${lines.join("")}` +
     `${dots.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="3"/>`).join("")}</svg>`;
 }

@@ -45,6 +45,10 @@ check("the last dot is on the last known day", () => {
   const svg = draw(spark(DAYS, [1, 2, 3, null, null, null, null], "x"));
   return same([...svg.querySelectorAll("circle")].map((c) => +c.getAttribute("cx")), [29]);
 });
+check("a last known day that stands alone is drawn once", () => {
+  const svg = draw(spark(DAYS, [1, 1, 1, null, null, null, 4], "x"));
+  return same([...svg.querySelectorAll("circle")].map((c) => +c.getAttribute("cx")), [81]);
+});
 check("fewer than two known days draw nothing", () =>
   spark(DAYS, [null, null, null, null, null, null, 5], "x") + spark(DAYS, Array(7).fill(null), "x"));
 check("the label has every date with its value or 無資料", () =>

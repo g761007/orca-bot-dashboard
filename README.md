@@ -69,7 +69,7 @@ The labels you will see: 已規劃 planned, 進行中 in progress, 等待中 wai
 ### Overview (總覽), `/`
 
 - **等你決定 (you decide)** shows the questions your bots asked you, longest waiting first. **等待最久 (longest waits)** shows the three items that wait longest, and for what.
-- One counter per status shows how many items there are now. The line beside it shows how many entered that status on each of the last seven days.
+- One counter per status shows how many items there are now. **結案 (closed)** is the exception: it counts the items closed in the chosen period. The line beside a number shows how many items entered that status, or were closed, on each of the last seven days.
 - **近七日活動 (last seven days)** counts the status changes and comments of your bots per day, in total and per bot.
 - Below are messages that were not delivered at the last sync, open items without any activity for 72 hours, items per project and per bot, and created and closed items over time.
 - Open items always show the last successful sync. The **period** (日 day, 週 week, 月 month) only changes what was created, done and canceled, and the trend.

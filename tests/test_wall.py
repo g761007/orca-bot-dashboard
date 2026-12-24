@@ -218,6 +218,11 @@ class WallApiTest(unittest.TestCase):
         self.assertEqual(json.loads(view)["priority"]["waiting"][0]["note"], row["note"])
         self.assertNotIn("PRIVATE-COMMENT", view)
 
+    def test_the_charts_follow_the_bot_filter(self):
+        for bot, waiting in (("", 1), ("Builder", 1), ("Nova", 0)):
+            week = json.loads(self.get("/api/wall?bot=" + bot))["week"]
+            self.assertEqual(sum(n or 0 for n in week["entered"]["waiting"]), waiting, bot)
+
     def test_wall_url_serves_the_page(self):
         self.assertEqual(self.get("/wall"), self.get("/"))
 

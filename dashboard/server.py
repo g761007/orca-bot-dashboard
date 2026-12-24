@@ -117,7 +117,8 @@ def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH):
                 try:
                     data, now = store.load_all(conn), sync.now_ms()
                     if url.path == "/api/wall":
-                        return self._send(200, wall.build_wall(data, now, project_map, closed, bot))
+                        return self._send(200, dict(wall.build_wall(data, now, project_map, closed, bot),
+                                                    week=metrics.week_charts(data, now, bot)))
                     name = (parse_qs(url.query).get("name") or [""])[0]
                     return self._send(200, board.build_board(
                         data, now, project_map, name, lambda n: store.load_item_content(conn, n), closed, bot))

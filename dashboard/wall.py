@@ -1,6 +1,5 @@
 """Project wall: one lane per project, open items by status plus closed ones."""
-from .metrics import (CLOSED_STATUSES, DAY_MS, OPEN_STATUSES, closed_at, days_before_ms, status_since,
-                      week_charts)
+from .metrics import CLOSED_STATUSES, DAY_MS, OPEN_STATUSES, closed_at, days_before_ms, status_since
 from .privacy import mask_text, pr_url
 from .projects import UNCATEGORIZED
 
@@ -105,5 +104,4 @@ def build_wall(data, now_ms, project_map, closed="7", bot=None):
                               -l["overdue"], -l["open"], l["name"]))
     idle.sort(key=lambda p: (p["name"] == UNCATEGORIZED, -(p["last_closed_at"] or 0), p["name"]))
     return {"now": now_ms, "closed": closed, "bot": bot or "", "totals": totals,
-            "unknown_open": unknown_open, "lanes": lanes, "idle": idle,
-            "week": week_charts(data, now_ms, bot)}
+            "unknown_open": unknown_open, "lanes": lanes, "idle": idle}

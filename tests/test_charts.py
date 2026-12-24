@@ -80,12 +80,12 @@ class EnteredTest(unittest.TestCase):
     def test_the_wall_counts_only_the_chosen_bot(self):
         d = data([item(1, "waiting", bot="Nova"), item(2, "waiting", bot="Atlas")], {
             1: [made(START), moved(day(20), "planned", "waiting")], 2: [made(START), moved(day(21), "planned", "waiting")]})
-        self.assertEqual(build_wall(d, NOW, PM)["week"]["entered"]["waiting"], [0, 0, 1, 1, 0, 0, 0])
-        self.assertEqual(build_wall(d, NOW, PM, bot="Atlas")["week"]["entered"]["waiting"], [0, 0, 0, 1, 0, 0, 0])
+        self.assertEqual(week_charts(d, NOW)["entered"]["waiting"], [0, 0, 1, 1, 0, 0, 0])
+        self.assertEqual(week_charts(d, NOW, "Atlas")["entered"]["waiting"], [0, 0, 0, 1, 0, 0, 0])
 
     def test_item_of_two_projects_counts_once(self):
         d = data([item(1, "done", title="Alpha 和 Beta：共用", closed=day(23))])
-        self.assertEqual(build_wall(d, NOW, PM)["week"]["entered"]["closed"], [0, 0, 0, 0, 0, 1, 0])
+        self.assertEqual(week_charts(d, NOW)["entered"]["closed"], [0, 0, 0, 0, 0, 1, 0])
 
 
 class ActivityTest(unittest.TestCase):

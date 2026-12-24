@@ -47,6 +47,8 @@ class OrcaCli:
             )
         except subprocess.TimeoutExpired:
             raise OrcaError("orca %s 逾時" % args[0])
+        except OSError as e:  # the path is wrong, or not a program
+            raise OrcaError("執行不了 %s（%s）；請把 ORCA_BIN 設成 orca 執行檔的完整路徑" % (self.binary, e.strerror))
         if proc.returncode != 0:
             raise OrcaError("orca %s 失敗（exit %d）" % (" ".join(args[:3]), proc.returncode))
         try:

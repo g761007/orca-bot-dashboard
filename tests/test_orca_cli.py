@@ -44,6 +44,14 @@ class OrcaCliTest(unittest.TestCase):
         with self.assertRaisesRegex(OrcaError, "ORCA_BIN"):
             self.find({"PATH": "/nonexistent"})
 
+    def test_a_wrong_orca_bin_says_what_to_set(self):
+        text = os.path.join(self.dir, "notes.txt")
+        with open(text, "w", encoding="utf-8") as f:
+            f.write("not a program")
+        for path in (os.path.join(self.dir, "missing"), text, self.dir):
+            with mock.patch.dict(os.environ, {"ORCA_BIN": path}), self.assertRaisesRegex(OrcaError, "ORCA_BIN"):
+                OrcaCli().run("bot", "list")
+
     def test_the_app_folders_belong_to_no_particular_user(self):
         self.assertEqual({p.replace(os.path.expanduser("~"), "~") for p in orca_cli._CANDIDATES},
                          {"/Applications/Orca.app/Contents/Resources/bin/orca",
