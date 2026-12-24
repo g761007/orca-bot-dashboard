@@ -1,5 +1,5 @@
 "use strict";
-// Project board (/project?name=...): one project, one column per status, from
+// Single project (/project?name=...): one project, one column per status, from
 // /api/board. Loaded after wall.js and shares its filters, "N more" state and
 // focus handling; uses app.js helpers at call time. Titles and notes are
 // untrusted: every value goes through esc().

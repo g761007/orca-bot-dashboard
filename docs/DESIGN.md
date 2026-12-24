@@ -23,7 +23,7 @@ Links, buttons and labelled selects are the native ones. A select sits in a pill
 
 ## Order
 
-Counters, the wall, the matrices and stacked groups use Needs you → Waiting → In progress → Planned → Closed, so what needs the owner comes first. Only the board follows the work itself: Planned → In progress → Waiting → Needs you → Closed. The matrices keep Done and Canceled apart. Canceled is never struck through.
+Counters, the project board, the matrices and stacked groups use Needs you → Waiting → In progress → Planned → Closed, so what needs the owner comes first. Only the page of a single project follows the work itself: Planned → In progress → Waiting → Needs you → Closed. The matrices keep Done and Canceled apart. Canceled is never struck through.
 
 ## Words and times
 
@@ -54,8 +54,8 @@ Short and natural, as a product made in that language would say it, not word for
 | English | 繁體中文 | 日本語 | |
 |---|---|---|---|
 | Overview, Team overview | 總覽、團隊工作總覽 | 概要、チームの作業状況 | page |
-| Project wall | 專案牆 | プロジェクト一覧 | page |
-| Board | 看板 | ボード | page |
+| Project board | 專案看板 | プロジェクトボード | page of all projects |
+| Single project | 單一專案 | 個別プロジェクト | page of one project; its heading is the project's name |
 | Item | 項目、工作 | 作業 | |
 | Needs you | 待你處理 | 要対応 | status |
 | Waiting | 等待中 | 待ち | status |
@@ -96,9 +96,9 @@ What picks a sentence, a question or a project out of these texts (`dashboard/te
 
 **Overview.** Needs your decision shows up to five questions, Longest waits the three longest ones, and See all only when there are more. A block with nothing in it is one quiet line without a heading, and the other one takes the full width; the line speaks of now only after a good sync and a good load. Then one counter per status, the last seven days, undelivered messages with items that had no activity for 72 hours, the two matrices, the trend and the list. Only numbers above zero filter the list; zero is a quiet dash. The period changes new, completed and canceled items and the trend. Open counts always come from the last successful sync.
 
-**Project wall.** The headings stay on top. Projects are sorted by decisions, waits that are too long, open items and name, with No project last. A cell shows 3, 4, 3, 3 and 4 items before "N more", and the title of a closed item takes one line. From 801 to 1120 px the face, Canceled and the time move above the title; at 800 px and below everything is stacked. Four rows fit into 1440 × 900 with a normal amount of work.
+**Project board.** The headings stay on top. Projects are sorted by decisions, waits that are too long, open items and name, with No project last. A cell shows 3, 4, 3, 3 and 4 items before "N more", and the title of a closed item takes one line. From 801 to 1120 px the face, Canceled and the time move above the title; at 800 px and below everything is stacked. Four rows fit into 1440 × 900 with a normal amount of work.
 
-**Project board.** One project from plan to outcome. The title of a card opens the item; links to pull requests and other projects are separate. At 900 px and below the columns are stacked; a little above that only the board itself scrolls sideways.
+**Single project.** One project from plan to outcome. The title of a card opens the item; links to pull requests and other projects are separate. At 900 px and below the columns are stacked; a little above that the columns scroll sideways, not the page.
 
 **Item.** A native dialog, up to 860 px or 92 % wide and 88 % high, that scrolls inside. It opens with the focus on its close button and closes with Escape, the buttons or a click beside it. The focus then returns to where it was. Not synced yet, No longer in Orca and (not filled in) are three different things.
 
@@ -117,7 +117,7 @@ A face is drawn from the bot's name, so any team works without pictures.
 A chart shows only what the database knows. **A gap is not a zero.**
 
 - The seven days end with the date of the last successful sync.
-- A counter shows two different things. The large number is a total: the items that have the status now, and for Closed the items closed in the chosen period (overview) or range (wall). The line is a flow: the items that entered the status, or were closed, on each of the seven days. The line does not add up to the number.
+- A counter shows two different things. The large number is a total: the items that have the status now, and for Closed the items closed in the chosen period (overview) or range (project board). The line is a flow: the items that entered the status, or were closed, on each of the seven days. The line does not add up to the number.
 - The line counts each item once per day and status it entered; a new note on the same status is no entry. Closed goes by closing time and includes canceled items.
 - The activity counts status changes and comments of bots, not of the owner. The table per bot uses the bands 0, 1, 2–3, 4–7 and 8 or more; the totals compare with the busiest day.
 - The trend shows created and closed items per day, week (from Monday) or month.

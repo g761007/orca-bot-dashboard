@@ -44,9 +44,9 @@
     "page.tabs": "ページ",
     "page.overview_tab": "概要",
     "page.overview": "チームの作業状況",
-    "page.wall": "プロジェクト一覧",
-    "page.to_wall": "‹ プロジェクト一覧",
-    "page.project": "プロジェクト",
+    "page.wall": "プロジェクトボード",
+    "page.to_wall": "‹ プロジェクトボード",
+    "page.project": "個別プロジェクト",
     "page.not_found": "プロジェクトが見つかりません",
     "page.switch": "プロジェクトの切り替え",
     "page.more": "その他",
@@ -94,7 +94,7 @@
     "server.ini_unreadable": "ファイルを開けません（{reason}）",
 
     "projects.none": "未分類",
-    "projects.problem": "projects.ini に問題があります：{reason}。修正して保存し、このページを再読み込みしてください。それまで、概要ではすべての作業が「未分類」になり、プロジェクト一覧とボードは表示されません。",
+    "projects.problem": "projects.ini に問題があります：{reason}。修正して保存し、このページを再読み込みしてください。それまで、概要ではすべての作業が「未分類」になり、プロジェクトボードと個別プロジェクトのページは表示されません。",
     "projects.missing": "プロジェクトは PR のリポジトリ名で分けています。PR がない作業は「未分類」です。独自の名前を使うには、projects.example.ini を projects.ini にコピーして編集し、このページを再読み込みしてください。",
 
     "filter.bot": "ボット",
@@ -216,7 +216,7 @@
     "card.closed": "{time} 終了",
     "card.updated": "最終更新 {time}",
     "card.also": "{projects}にも表示",
-    "card.board": "{name}のボードを開く",
+    "card.board": "{name}を開く",
 
     "wall.projects": "プロジェクト · {n}",
     "wall.open": "未終了 {n}件",
@@ -235,7 +235,7 @@
     "wall.closed_all": "終了 全{n}件",
     "wall.last_closed": "最後の終了 {date}",
     "wall.last_unknown": "最後の終了時刻は不明",
-    "wall.unreadable": "プロジェクト一覧を読み込めません。ダッシュボードが起動していないか、古いバージョンのまま動いている可能性があります。再起動してから、このページを再読み込みしてください。",
+    "wall.unreadable": "プロジェクトボードを読み込めません。ダッシュボードが起動していないか、古いバージョンのまま動いている可能性があります。再起動してから、このページを再読み込みしてください。",
 
     "board.open": "未終了 {n}件",
     "board.column": "{status} {n}件",
@@ -247,7 +247,7 @@
     "board.none_closed": "終了した作業はありません",
     "board.missing": "「{name}」というプロジェクトは見つかりません。名前が変わったか、projects.ini から削除された可能性があります。",
     "board.no_name": "アドレスにプロジェクト名がありません。",
-    "board.back": "プロジェクト一覧に戻る",
+    "board.back": "プロジェクトボードに戻る",
     "board.unreadable": "このプロジェクトを読み込めません。ダッシュボードが起動していないか、古いバージョンのまま動いている可能性があります。再起動してから、このページを再読み込みしてください。",
 
     "item.heading": "作業",

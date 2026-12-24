@@ -1,4 +1,4 @@
-"""Project wall: one lane per project, open items by status plus closed ones."""
+"""Project board: one lane per project, open items by status plus closed ones."""
 from .metrics import CLOSED_STATUSES, DAY_MS, OPEN_STATUSES, closed_at, days_before_ms, status_since
 from .privacy import mask_title, pr_url
 from .projects import UNCATEGORIZED

@@ -400,7 +400,7 @@ async function start(tab, project = "") {
     choose("ja");
     const after = seen(), words = [text("wall").includes("過去30日間"), document.title];
     stage.hidden = true; choose("zh-Hant-TW"); wallUi.expanded.clear(); wallUi.folded.clear(); wallUi.idle.clear();
-    return same(after, before) || same(before, [6, ["true", "true", "false", "true"], "30", "item|Acorn|5"]) || same(words, [true, "orca-bot-dashboard · プロジェクト一覧"]);
+    return same(after, before) || same(before, [6, ["true", "true", "false", "true"], "30", "item|Acorn|5"]) || same(words, [true, "orca-bot-dashboard · プロジェクトボード"]);
   });
   await check("it keeps the open item without asking for it again, also when it is still on its way or failed", async () => {
     await start("overview");

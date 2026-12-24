@@ -44,9 +44,9 @@
     "page.tabs": "分頁",
     "page.overview_tab": "總覽",
     "page.overview": "團隊工作總覽",
-    "page.wall": "專案牆",
-    "page.to_wall": "‹ 專案牆",
-    "page.project": "專案",
+    "page.wall": "專案看板",
+    "page.to_wall": "‹ 專案看板",
+    "page.project": "單一專案",
     "page.not_found": "找不到專案",
     "page.switch": "切換專案",
     "page.more": "更多",
@@ -94,7 +94,7 @@
     "server.ini_unreadable": "檔案打不開（{reason}）",
 
     "projects.none": "未分類",
-    "projects.problem": "專案對照檔 projects.ini 有問題：{reason}。修好並存檔後重新整理頁面；在那之前總覽的項目都先歸「未分類」，專案牆和專案看板不顯示。",
+    "projects.problem": "專案對照檔 projects.ini 有問題：{reason}。修好並存檔後重新整理頁面；在那之前總覽的項目都先歸「未分類」，專案看板和單一專案的頁面不顯示。",
     "projects.missing": "專案目前依 PR 的 repo 名稱分組，沒有 PR 的歸「未分類」。要自訂名稱，把 projects.example.ini 複製成 projects.ini 再修改，存檔後重新整理頁面。",
 
     "filter.bot": "Bot",
@@ -216,7 +216,7 @@
     "card.closed": "結案 {time}",
     "card.updated": "最近更新 {time}",
     "card.also": "也在 {projects}",
-    "card.board": "打開{name}的看板",
+    "card.board": "打開 {name}",
 
     "wall.projects": "專案 · {n}",
     "wall.open": "未結案 {n}",
@@ -235,7 +235,7 @@
     "wall.closed_all": "全部結案 {n}",
     "wall.last_closed": "最後結案 {date}",
     "wall.last_unknown": "最後結案時間未知",
-    "wall.unreadable": "讀不到專案牆的資料。服務可能沒在執行，或還是舊版，重新啟動服務後再重新整理。",
+    "wall.unreadable": "讀不到專案看板的資料。服務可能沒在執行，或還是舊版，重新啟動服務後再重新整理。",
 
     "board.open": "未結案 {n} 件",
     "board.column": "{status} {n} 件",
@@ -247,7 +247,7 @@
     "board.none_closed": "沒有結案的項目",
     "board.missing": "找不到「{name}」這個專案。名稱可能改過，或已經從對照檔 projects.ini 拿掉。",
     "board.no_name": "網址裡沒有寫是哪個專案。",
-    "board.back": "返回專案牆",
+    "board.back": "返回專案看板",
     "board.unreadable": "讀不到這個專案的資料。服務可能沒在執行，或還是舊版，重新啟動服務後再重新整理。",
 
     "item.heading": "工作項目",

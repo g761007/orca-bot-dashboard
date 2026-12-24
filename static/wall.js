@@ -1,5 +1,5 @@
 "use strict";
-// Project wall (/wall): one lane per project, one column per status, from
+// Project board (/wall): one lane per project, one column per status, from
 // /api/wall. Loaded before app.js; uses its helpers (esc, botTag, pill…) at
 // call time. Titles and notes are untrusted: every value goes through esc().
 
