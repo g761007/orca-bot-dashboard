@@ -72,6 +72,7 @@
     "server.orca_failed": "orca {command} が失敗しました（exit {exit}）",
     "server.orca_not_json": "orca {command} の応答が JSON ではありません",
     "server.orca_error": "orca {command} がエラーを返しました",
+    "server.orca_odd": "orca {command} の応答をこのバージョンでは読み取れません",
     "server.item_unreadable": "作業 #{number} に対する orca の応答を解釈できません（{type}）",
     "server.sync_running": "別の同期を実行中です",
     "server.unexpected": "{detail}",

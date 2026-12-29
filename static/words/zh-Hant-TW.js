@@ -72,6 +72,7 @@
     "server.orca_failed": "orca {command} 失敗（exit {exit}）",
     "server.orca_not_json": "orca {command} 回傳的不是 JSON",
     "server.orca_error": "orca {command} 回報錯誤",
+    "server.orca_odd": "這個版本看不懂 orca {command} 的回答",
     "server.item_unreadable": "看不懂 orca 回傳的項目 #{number}（{type}）",
     "server.sync_running": "已有同步在進行",
     "server.unexpected": "{detail}",

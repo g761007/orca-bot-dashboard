@@ -75,6 +75,19 @@ class OrcaCliTest(unittest.TestCase):
                          [["--bot=--environment=x"], ["--bot=--environment=x", "--cursor=--cursor-x"],
                           ["--after=--e1"], ["--after=--cursor-x"]])
 
+    def test_an_answer_without_its_list_is_an_error_and_an_empty_list_is_not(self):
+        cli = OrcaCli(self.fake)
+        asks = {"items": lambda: cli.recent_items("Nova"), "worktrees": cli.workspaces, "workers": cli.workers}
+        for key, ask in asks.items():
+            cli.run = lambda *args: {key: []}
+            self.assertEqual(ask(), [])
+            for odd in ({}, {"other": "SECRET"}, {key: None}, {key: {"SECRET": 1}}, {key: ["SECRET"]}, ["SECRET"], "SECRET"):
+                cli.run = lambda *args: odd
+                with self.assertRaises(OrcaError) as caught:
+                    ask()
+                self.assertEqual(caught.exception.code, "orca_odd")
+                self.assertNotIn("SECRET", str(caught.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

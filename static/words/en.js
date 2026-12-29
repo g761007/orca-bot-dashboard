@@ -71,6 +71,7 @@
     "server.orca_failed": "orca {command} failed (exit {exit})",
     "server.orca_not_json": "orca {command} did not answer with JSON",
     "server.orca_error": "orca {command} reported an error",
+    "server.orca_odd": "orca {command} gave an answer that this version does not understand",
     "server.item_unreadable": "the answer from orca for item #{number} could not be understood ({type})",
     "server.sync_running": "another sync is still running",
     "server.unexpected": "{detail}",

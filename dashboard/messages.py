@@ -15,6 +15,7 @@ ENGLISH = {
     "orca_failed": "orca {command} failed (exit {exit})",
     "orca_not_json": "orca {command} did not answer with JSON",
     "orca_error": "orca {command} reported an error",
+    "orca_odd": "orca {command} gave an answer that this version does not understand",
     "item_unreadable": "the answer from orca for item #{number} could not be understood ({type})",
     "sync_running": "another sync is still running",
     "unexpected": "{detail}",

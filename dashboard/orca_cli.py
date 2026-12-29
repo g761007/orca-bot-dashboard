@@ -64,6 +64,14 @@ class OrcaCli:
             raise OrcaError("orca_error", command=command)
         return data.get("result") or {}
 
+    def _rows(self, key, *args):
+        """The list under key. Without it the answer is of another shape, which is not the same as nothing."""
+        result = self.run(*args)
+        rows = result.get(key) if isinstance(result, dict) else None
+        if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+            raise OrcaError("orca_odd", command=" ".join(args[:3]))
+        return rows
+
     # --- read-only commands -------------------------------------------------
     # "--bot=" + name: a name that begins with "--" must not become an option.
     def bots(self):
@@ -87,15 +95,15 @@ class OrcaCli:
 
     def recent_items(self, bot):
         """The items that changed last, newest change first."""
-        return self.run("bot", "item", "list", "--bot=" + bot, "--all", "--limit", str(RECENT_ITEMS)).get("items", [])
+        return self._rows("items", "bot", "item", "list", "--bot=" + bot, "--all", "--limit", str(RECENT_ITEMS))
 
     def workspaces(self):
         """Workspaces with activity in the last day. Holds texts of chats: see live.py for what is taken from it."""
-        return self.run("worktree", "ps", "--since", "1d", "--limit", "500").get("worktrees", [])
+        return self._rows("worktrees", "worktree", "ps", "--since", "1d", "--limit", "500")
 
     def workers(self):
         """Workers that are running. Holds texts, too."""
-        return self.run("orchestration", "worker-list", "--terminal-state", "active", "--full").get("workers", [])
+        return self._rows("workers", "orchestration", "worker-list", "--terminal-state", "active", "--full")
 
     def events(self, number, after=None):
         """All events of an item after `after` (or from the start)."""
