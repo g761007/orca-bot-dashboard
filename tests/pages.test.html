@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <title>page behaviour tests</title>
 <link rel="icon" href="data:,">
+<style>#wall svg { width: 10px; height: 10px } #wall .counters, #wall .wlabel { display: none } /* there is no style.css here, and the cards have to be in sight */</style>
 </head>
 <body>
 <!-- Dependency-free tests for what the pages do when answers are late, slow or missing. The real
@@ -71,6 +72,7 @@ window.addEventListener("error", (e) => failures.push(`error: ${e.message}`));
 <script src="../static/faces.js"></script>
 <script src="../static/charts.js"></script>
 <script src="../static/wall.js"></script>
+<script src="../static/now.js"></script>
 <script src="../static/board.js"></script>
 <script src="../static/app.js"></script>
 <script>
@@ -460,8 +462,183 @@ async function start(tab, project = "") {
     return same([/^資料庫/.test(got[0]), /^The database/.test(got[1]), /^データを/.test(got[2]), got[3]], [true, true, true, ""]) && got.join(" | ");
   });
 
-  // ---- nothing of another language on the English and the Japanese page. All data here is ASCII.
   const EVIL = '"><img src=x onerror=boom()>';
+
+  // ---- the project board follows the work
+  const TEAM = [["Nova", "needs_you", 1], ["Atlas", "waiting", 2], ["Muse", "working", 3], ["Scout", "idle", null], ["Ada", "asleep", null], ["Critic", "unknown", null]]
+    .map(([name, state, number]) => ({ name, state, number, title: number && `Item ${number}` }));
+  const hoursOf = (list) => ({ until: NOW + 32 * 60000, hours: list.map(([bot, owner], i) => ({ at: NOW - (list.length - 1 - i) * HOUR, bot, owner })) });
+  const wallItem = (number, status, more = {}) => ({ number, title: `Item ${number}`, full_title: `Item ${number}`, bot: "Nova", status, since: NOW - HOUR, also: [], prs: [], ...more });
+  // places: { item number: column } or, for two projects, { Acorn: {...}, Birch: {...} }
+  function living(places, more = {}) {
+    const lanes = typeof Object.values(places)[0] === "object" ? places : { Acorn: places };
+    return { ...wall("Acorn"), live: { good_at: NOW, fresh: true, error: null }, asks: { questions: 0, items: 0, rows: [] }, team: [], today: null,
+      lanes: Object.entries(lanes).map(([name, at]) => ({ name, open: 1, overdue: 0, questions: 0, cells: Object.fromEntries([...STATUSES, "closed"].map((s) =>
+        [s, cell(Object.entries(at).filter(([, column]) => column === s).map(([n]) => wallItem(+n, s === "closed" ? "done" : s)))])) })), ...more };
+  }
+  const slides = [];
+  const realAnimate = Element.prototype.animate, soon = (ms) => new Promise((done) => { const end = performance.now() + ms, c = new MessageChannel(); c.port1.onmessage = () => (performance.now() < end ? c.port2.postMessage(0) : done()); c.port2.postMessage(0); });
+  Element.prototype.animate = function (frames, options) { const s = { item: +this.querySelector(".open").dataset.item, from: frames[0].transform, ms: options.duration, currentTime: 0 }; slides.push(s); return s; };
+  const box = document.getElementById("wall");
+  const set = (object, name, value) => Object.defineProperty(object, name, { value, configurable: true });
+  const marks = () => [...box.querySelectorAll(".moved")].map((el) => `${el.querySelector(".open").dataset.item}:${el.querySelector(".just").textContent}`);
+  const heads = () => Object.fromEntries([...box.querySelectorAll(".whead [data-into]")].filter((el) => el.textContent).map((el) => [el.dataset.into, el.textContent]));
+  const draw = (w) => { state.wall = w; render(); };
+  // The board in sight, with a first answer already drawn.
+  async function board_(places) {
+    await start("wall"); choose("zh-Hant-TW");
+    byId("stage").hidden = false; box.style.cssText = "position:fixed;inset:0";
+    slides.length = 0; motion.settled = false; motion.columns = null;
+    draw(living(places)); timers.length = 0;
+  }
+  const leave = () => { byId("stage").hidden = true; box.style.cssText = ""; delete stillness.matches; delete document.hidden; };
+  const moving = (name, fn) => check(name, async () => { try { return await fn(); } finally { leave(); } });
+
+  await moving("one card that changes its column slides once, then says so for three seconds", async () => {
+    await board_({ 1: "in_progress", 2: "planned" });
+    draw(living({ 1: "closed", 2: "planned" }));
+    const during = [slides.map((s) => [s.item, s.ms]), marks(), heads()];
+    if (!/^translate\(-?[\d.]+px,-?[\d.]+px\)$/.test(slides[0].from) || slides[0].from === "translate(0px,0px)") return slides[0].from;
+    await soon(SLIDE + 60);
+    const after = marks(); draw(living({ 1: "closed", 2: "planned" })); // the next sync brings the same
+    const again = [slides.length, marks(), timers.length];
+    timers.splice(0).forEach((f) => f());
+    return same([during, after, again, marks()], [[[[1, 400]], [], {}], ["1:剛移入"], [1, ["1:剛移入"], 1], []]);
+  });
+  await moving("many cards at once do not slide; the columns say how many", async () => {
+    await board_({ 1: "in_progress", 2: "planned", 3: "planned" });
+    draw(living({ 1: "closed", 2: "closed", 3: "waiting" }));
+    const got = [slides.length, marks(), heads()]; timers.splice(0).forEach((f) => f());
+    return same([...got, heads()], [0, [], { waiting: "移入 1 張", closed: "移入 2 張" }, {}]);
+  });
+  await moving("nothing slides at first, after another filter, a failure, a full sync or time in the background", async () => {
+    const A = { 1: "in_progress" }, B = { 1: "closed" }, got = {};
+    const look = async (name, between) => { await board_(A); await between(); draw(living(B)); got[name] = slides.length + marks().length + Object.keys(heads()).length; };
+    await look("first", () => { Object.assign(motion, { settled: false, columns: null }); });
+    await look("filter", () => draw(living(A, { closed: "30" })));
+    await look("failure", () => { draw({ failed: true }); });
+    await look("no service", () => loadFailed({}));
+    await look("during a sync", () => draw(living(A, { live: { good_at: NOW, fresh: false, error: null } })));
+    await look("hidden", () => { set(document, "hidden", true); document.dispatchEvent(new Event("visibilitychange")); });
+    await look("nothing between", () => {});
+    return same(got, { first: 0, filter: 0, failure: 0, "no service": 0, "during a sync": 0, hidden: 0, "nothing between": 1 });
+  });
+  await moving("after a failure the next change slides again", async () => {
+    await board_({ 1: "in_progress" });
+    loadFailed({}); draw(living({ 1: "waiting" })); draw(living({ 1: "closed" }));
+    return same(slides.length, 1);
+  });
+  await moving("a card that moves on while it slides goes to the newest place, with one label", async () => {
+    await board_({ 1: "planned" });
+    draw(living({ 1: "in_progress" })); await soon(150); draw(living({ 1: "closed" }));
+    await soon(320); const early = marks(); await soon(150);
+    return same([slides.length, early, marks(), motion.cards.size], [2, [], ["1:剛移入"], 1]);
+  });
+  await moving("drawing again in the middle goes on with the same slide", async () => {
+    await board_({ 1: "planned" });
+    draw(living({ 1: "in_progress" })); await soon(120); renderWall();
+    const [first, second] = slides;
+    return slides.length === 2 && first.from === second.from && second.currentTime >= 120 && second.currentTime < 400 ? "" : JSON.stringify(slides);
+  });
+  await moving("with reduced motion the card is there at once, with the label", async () => {
+    await board_({ 1: "planned" }); set(stillness, "matches", true);
+    draw(living({ 1: "in_progress" }));
+    const got = [slides.length, marks()]; timers.splice(0).forEach((f) => f());
+    return same([...got, marks()], [0, ["1:剛移入"], []]);
+  });
+  await moving("a card that is out of sight does not slide; its new column says so", async () => {
+    await board_({ 1: "planned" });
+    box.querySelector(".fold").click(); draw(living({ 1: "in_progress" }));
+    const got = [slides.length, marks(), heads()]; wallUi.folded.clear();
+    return same(got, [0, [], { in_progress: "移入 1 張" }]);
+  });
+  await moving("an item of two projects is one card, and new or removed items are no moves", async () => {
+    await board_({ Acorn: { 1: "planned", 2: "planned" }, Birch: { 1: "planned" } });
+    draw(living({ Acorn: { 1: "in_progress", 9: "planned" }, Birch: { 1: "in_progress" } }));
+    return same([slides.map((s) => s.item), heads()], [[1, 1], {}]);
+  });
+  await moving("the focus stays on the card that moves", async () => {
+    await board_({ 1: "planned", 2: "planned" });
+    box.querySelector('[data-item="1"]').focus(); draw(living({ 1: "in_progress", 2: "planned" }));
+    return same(document.activeElement.dataset.item, "1");
+  });
+  Element.prototype.animate = realAnimate;
+
+  // ---- looking for news
+  const news = (data, live, fresh = true) => ({ data, live, fresh });
+  const ask = async (answer) => { requests.length = 0; lookForNews(); await wait(); open_("/api/look").forEach((r) => (typeof answer === "function" ? answer(r) : r.ok(answer))); await wait(); return requests.map((r) => r.url.split("?")[0]); };
+  await check("only what changed is loaded", async () => {
+    await start("wall"); known = null; answerAtOnce = null;
+    const got = [await ask(news("1.0", 1))]; everything(open_("/api/view")[0]); open_("/api/wall")[0].ok(living({ 1: "planned" })); await wait();
+    got.push(await ask(news("1.0", 1)), await ask(news("1.0", 2))); open_("/api/wall")[0].ok(living({ 1: "planned" })); await wait();
+    got.push(await ask(news("1.1", 2))); requests.filter((r) => !r.done).forEach(everything); await wait();
+    return same(got, [["/api/look", "/api/view", "/api/wall"], ["/api/look"], ["/api/look", "/api/wall"], ["/api/look", "/api/view", "/api/wall"]]);
+  });
+  await check("nobody asks in the background, on other pages, twice at once, or an older service", async () => {
+    await start("wall"); known = null;
+    set(document, "hidden", true); const hidden = await ask(news("1.0", 1)); delete document.hidden;
+    state.tab = "overview"; const other = await ask(news("1.0", 1)); state.tab = "wall";
+    requests.length = 0; lookForNews(); lookForNews(); await wait(); const twice = requests.length;
+    open_("/api/look")[0].ok({ error: { code: "not_found" } }, 404); await wait();
+    const older = [requests.length, await ask(news("1.0", 1)), text("banner")]; canLook = true;
+    return same([hidden, other, twice, older], [[], [], 1, [1, [], ""]]);
+  });
+  await check("when Orca cannot be read the page says so and keeps what it has", async () => {
+    await start("wall");
+    draw(living({ 1: "planned" }, { team: TEAM, live: { good_at: NOW - HOUR, fresh: false, error: { code: "orca_missing" } } }));
+    return /找不到 orca CLI/.test(text("banner")) && document.getElementById("syncline").classList.contains("stale") && /停在/.test(box.querySelector(".team").textContent) && box.querySelectorAll(".ticket").length === 1 ? "" : text("banner") + box.textContent;
+  });
+
+  // ---- what waits, the team, the hours
+  const row = (number, questions, title = `Item ${number}`) => ({ number, title, bot: "Nova", since: NOW, questions });
+  const bar_ = () => box.querySelector("#asktext")?.textContent ?? null;
+  await check("the line at the top counts questions, else items, and is not there without any", async () => {
+    await start("wall");
+    const got = [[0, 0, []], [5, 0, [row(1, 3), row(2, 2)]], [3, 1, [row(1, 3), row(2, 0)]], [0, 1, [row(2, 0)]], [null, 2, [row(1, 3), row(2, null)]]].map(([questions, items, rows]) => { draw(living({ 1: "planned" }, { asks: { questions, items, rows } })); return bar_(); });
+    return same(got, [null, "有 5 題等你", "有 3 題、1 件等你", "有 1 件等你", "有 2 件等你"]);
+  });
+  await check("a part without data is not there, also with an older service", async () => {
+    await start("wall"); draw(wall("Acorn"));
+    return same([".askbar", ".team", ".hours", ".step", ".moved"].map((s) => box.querySelectorAll(s).length), [0, 0, 0, 0, 0]) || (box.querySelectorAll(".wgrid").length === 2 ? "" : "no lanes");
+  });
+  await check("the team can be folded, and that is remembered where it can be", async () => {
+    await start("wall"); const got = [], fold = () => box.querySelector('[data-wall="team"]'), members = () => box.querySelectorAll(".team li").length;
+    for (const works of [true, false]) {
+      storageWorks = works; teamFolded = null;
+      draw(living({ 1: "planned" }, { team: TEAM })); const before = members(); fold().click(); const folded = members();
+      if (works) teamFolded = null; // the next visit
+      render(); got.push([before, folded, members(), fold().getAttribute("aria-expanded")]); fold().click(); got.push(members());
+    }
+    storageWorks = true;
+    return same(got, [[6, 0, 0, "false"], 6, [6, 0, 0, "false"], 6]);
+  });
+  await check("a large team shows twelve and how many more", async () => {
+    await start("wall"); const many = Array.from({ length: 25 }, (_, i) => ({ name: `Bot ${i}`, state: "idle", number: null, title: null }));
+    draw(living({ 1: "planned" }, { team: many })); const limit = narrow.matches ? 6 : 12, more = box.querySelector(".team .more");
+    const got = [box.querySelectorAll(".team li").length, more.textContent]; more.click(); got.push(box.querySelectorAll(".team li").length); wallUi.expanded.clear();
+    return same(got, [limit, `另 ${25 - limit} 位`, 25]);
+  });
+  await check("the hours: a gap is a dash, zero is zero, and the hour that still counts says so", async () => {
+    await start("wall"); draw(living({ 1: "planned" }, { today: hoursOf([[null, null], [3, 0], [6, 2]]) }));
+    const bars = [...box.querySelectorAll(".field > div")].map((d) => d.querySelector("div").textContent), table = [...box.querySelectorAll(".hours tbody tr")].map((r) => r.textContent);
+    draw(living({ 1: "planned" }, { today: hoursOf([[0, 0], [0, 0]]) })); const none_ = [box.querySelector(".plot"), box.querySelector(".hours .hint").textContent];
+    return same([bars, table, none_], [["—", "30", "62"], ["06:00無資料", "07:0030", "08:00（累計到 08:32）62"], [null, "今天還沒有推進（到 08:32）"]]);
+  });
+  await check("the scale has whole numbers only", () => same([0, 1, 4, 5, 9, 21, 41, 130].map((n) => { const s = scale(n); return [s.step, s.top]; }), [[1, 1], [1, 1], [1, 4], [2, 6], [5, 10], [10, 30], [20, 60], [50, 150]]));
+  await check("the open table and the place in the hours stay when the page is drawn again", async () => {
+    await start("wall"); const w = () => living({ 1: "planned" }, { today: hoursOf([[1, 0], [6, 2]]) });
+    draw(w()); box.querySelector(".hours details").open = true; await soon(60); draw(w());
+    const got = box.querySelector(".hours details").open; wallUi.table = false; return same(got, true);
+  });
+  await check("names, titles and steps from outside stay text", async () => {
+    await start("wall");
+    const w = living({ 1: "in_progress" }, { asks: { questions: 1, items: 0, rows: [row(1, 1, EVIL)] }, team: [{ name: EVIL, state: "working", number: 1, title: EVIL }], today: hoursOf([[1, 1]]) });
+    Object.assign(w.lanes[0].cells.in_progress.items[0], { title: EVIL, full_title: EVIL, bot: EVIL, step: "run" }); draw(w);
+    const bad = [...box.querySelectorAll("*")].filter((el) => el.matches("script, img, iframe") || [...el.attributes].some((a) => a.name.startsWith("on")));
+    return same([bad.length, box.querySelector(".askbar .link").textContent, box.querySelector(".team b").textContent, box.querySelector(".step").textContent], [0, EVIL, EVIL, "› 執行指令"]);
+  });
+
+  // ---- nothing of another language on the English and the Japanese page. All data here is ASCII.
   const event = (kind, extra) => ({ kind, actor_kind: "bot", at: NOW, author: "Nova", from_status: "planned", to_status: "waiting", text: null, ...extra });
   const STATES = {
     "everything, unknown values": () => ["overview", { ...view({ items: many.concat({ ...item(90, "Acorn"), bot: null, status: "unknown", since: null, status_since: null, created_at: null }, { ...item(91, "未分類"), open: false, status: "done" }), needs: 7, waits: 5, pictures: [] }),
@@ -476,6 +653,8 @@ async function start(tab, project = "") {
     "the wall": () => ["wall", { ...wall("未分類"), unknown_open: 1, lanes: [{ name: "未分類", open: 3, overdue: 1, cells: { needs_you: cell(), planned: cell(), in_progress: cell(), closed: { count: 9, more: 8, items: [{ number: 5, title: "x", full_title: "x", bot: null, status: "canceled", since: null, also: ["Acorn"], prs: [] }] },
       waiting: cell([{ number: 1, title: "x", full_title: "x", bot: "Nova", status: "waiting", since: NOW - 50 * HOUR, overdue: true, note: null, also: ["未分類"], prs: [{ ref: "a/b#1", url: "https://x" }] }, { number: 2, title: "y", full_title: "y", bot: "Nova", status: "waiting", since: NOW, note: "", also: [], prs: [] }]) } }],
       idle: [{ name: "Cedar", last_closed_at: null, closed: cell() }, { name: "Elm", last_closed_at: NOW, closed: cell() }], totals: { ...none(1), closed: 0 } }],
+    "the wall that follows the work": () => ["wall", living({ 1: "in_progress", 2: "needs_you" }, { asks: { questions: 3, items: 1, rows: [row(1, 3), row(2, 0), row(3, 0), row(4, 0)] }, team: TEAM, today: hoursOf([[null, null], [6, 2]]), live: { good_at: NOW - HOUR, fresh: false, error: { code: "orca_missing" } } })],
+    "the wall on a quiet day": () => ["wall", living({ 1: "planned" }, { today: hoursOf([[0, 0]]) })],
     "the wall, nothing matches": () => ["wall", { ...wall("x"), lanes: [], totals: none(0), bot: "Nova" }],
     "the wall, all closed, nothing open": () => ["wall", { ...wall("x", "all"), lanes: [], totals: { ...none(0), closed: 1 }, bot: "Nova", idle: [{ name: "Elm", last_closed_at: NOW, closed: cell() }] }],
     "a wall that fails": () => ["wall", { failed: true }],

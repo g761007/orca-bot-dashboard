@@ -4,6 +4,7 @@ import os
 import re
 import unittest
 
+from dashboard import live
 from dashboard.messages import ENGLISH, OLD_TEXT
 
 STATIC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static")
@@ -95,10 +96,11 @@ class WordsTest(unittest.TestCase):
         for script in SCRIPTS.values():
             used |= {k for k in re.findall(r'["\'`]([a-z]+\.[a-z0-9_]+)["\'`]', script) if k.split(".")[0] in areas}
         built = {m for script in SCRIPTS.values() for m in re.findall(r"`(\w+)\.\$\{", script)}
-        self.assertEqual(built, {"status", "server"})  # the only keys that are put together
+        self.assertEqual(built, {"status", "server", "team", "step"})  # the only keys that are put together
         icons = re.search(r"const STATUS_ICON = \{(.*?)\n\};", SCRIPTS["app.js"], re.S).group(1)
         used |= {"status." + s for s in re.findall(r"(\w+): \"", icons)}
         used |= {"server." + code for code in [*ENGLISH, OLD_TEXT]}
+        used |= {"team." + s for s in live.TEAM_ORDER} | {"step." + s for s in (*live.STEPS.values(), "work")}
         self.assertEqual(used - set(EN), set(), "used, but there are no words for it")
         self.assertEqual(set(EN) - used, set(), "words that nothing uses")
 

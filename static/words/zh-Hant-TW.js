@@ -6,6 +6,7 @@
   "locale": "zh-TW",
   "dates": {
     "time": {"month": "2-digit", "day": "2-digit", "hour": "2-digit", "minute": "2-digit", "hourCycle": "h23"},
+    "hour": {"hour": "2-digit", "minute": "2-digit", "hourCycle": "h23"},
     "date": {"month": "2-digit", "day": "2-digit"},
     "day": {"month": "numeric", "day": "numeric"},
     "tick": {"month": "numeric", "day": "numeric"},
@@ -60,6 +61,7 @@
     "sync.first": "首次同步完成後，工作會出現在這裡。",
     "sync.failed": "最近一次同步失敗（{time}）：{reason}。仍顯示 {last} 最後一次成功同步的資料，可能已過期。",
     "sync.failed_first": "最近一次同步失敗（{time}）：{reason}。還沒有成功同步過的資料。",
+    "sync.look_failed": "最近一次查看 Orca 失敗：{reason}。仍顯示 {last} 的資料，可能已過期。",
     "sync.unreadable": "讀不到資料。服務可能沒在執行，或還是舊版，重新啟動服務後再重新整理。",
 
     "server.unknown": "發生不明的問題，服務的記錄裡可能有說明",
@@ -210,7 +212,7 @@
 
     "footer.count": "只計入已建立項目（item）的工作。拆分方式會影響件數，請勿用於績效評比。期間只影響新增、已完成、已取消和趨勢。",
     "footer.unknown": "「未知」和「—」表示資料不足以判定，不會推算。專案依對照檔 projects.ini 判斷。服務執行時每 15 分鐘及開啟頁面時同步。",
-    "footer.wall": "等待超過 24 小時會標 ⚠\ufe0e。同時屬於兩個專案的項目兩邊都會出現，上方的件數只算一次。專案依對照檔 projects.ini 判斷。",
+    "footer.wall": "等待超過 24 小時會標 ⚠\ufe0e。同時屬於兩個專案的項目兩邊都會出現，上方的件數只算一次。專案依對照檔 projects.ini 判斷。這一頁開著時，每 10 秒看一次 Orca 有沒有變動。隊員超過 24 小時沒有動作，就標為休眠。推進是指建立、換狀態或留言，同一件每小時只算一次。",
 
     "card.since": "{status}，從 {time}",
     "card.closed": "結案 {time}",
@@ -235,7 +237,43 @@
     "wall.closed_all": "全部結案 {n}",
     "wall.last_closed": "最後結案 {date}",
     "wall.last_unknown": "最後結案時間未知",
+    "wall.just": "剛移入",
+    "wall.into": "移入 {n} 張",
     "wall.unreadable": "讀不到專案看板的資料。服務可能沒在執行，或還是舊版，重新啟動服務後再重新整理。",
+
+    "ask.waiting": "有 {what}等你",
+    "ask.both": "有 {questions}、{items}等你",
+    "ask.questions": "{n} 題",
+    "ask.items": "{n} 件",
+    "ask.where": "請到 Orca 回答",
+
+    "team.title": "隊員 {n}",
+    "team.fold": "收合隊員",
+    "team.unfold": "展開隊員",
+    "team.more": "另 {n} 位",
+    "team.old": "停在 {time} 的狀態",
+    "team.needs_you": "等你",
+    "team.waiting": "等待中",
+    "team.working": "工作中",
+    "team.idle": "閒置",
+    "team.asleep": "休眠",
+    "team.unknown": "狀態不明",
+
+    "step.run": "執行指令",
+    "step.read": "讀檔案",
+    "step.edit": "修改檔案",
+    "step.web": "查網路",
+    "step.work": "工作中",
+
+    "hours.title": "今天的節奏",
+    "hours.about": "每小時有推進的件數",
+    "hours.bots": "Bot 推進",
+    "hours.you": "你處理",
+    "hours.hour": "時間",
+    "hours.both": "Bot 推進 {bots}、你處理 {you}",
+    "hours.until": "{hour}（累計到 {time}）",
+    "hours.counting": "累計到 {time}",
+    "hours.none": "今天還沒有推進（到 {time}）",
 
     "board.open": "未結案 {n} 件",
     "board.column": "{status} {n} 件",
