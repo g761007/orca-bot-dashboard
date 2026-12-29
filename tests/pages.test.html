@@ -533,18 +533,26 @@ async function start(tab, project = "") {
       await between(); await last(); got[name] = slides.length;
       if (!got[name]) { await tick("3", { 1: "closed" }); await tick("4", { 1: "waiting" }); got[name + ", then the next"] = slides.length; }
     };
-    const leaveAndReturn = async () => {
+    const leaveAndReturn = async (column) => {
       requests.length = 0;
-      for (const tab of ["overview", "wall"]) { state.tab = tab; showPane(); loadView(); await wait(); open_("/api/wall").forEach((r) => r.ok(living({ 1: "closed" }))); requests.filter((r) => !r.done).forEach(everything); await wait(); }
+      for (const tab of ["overview", "wall"]) { state.tab = tab; showPane(); loadView(); await wait(); open_("/api/wall").forEach((r) => r.ok(living({ 1: column }))); requests.filter((r) => !r.done).forEach(everything); await wait(); }
+    };
+    const hideAndShow = async () => { // the page loads before the first look is answered
+      requests.length = 0; set(document, "hidden", true); document.dispatchEvent(new Event("visibilitychange"));
+      delete document.hidden; document.dispatchEvent(new Event("visibilitychange")); await wait(); draw(living({ 1: "planned" }));
+      open_("/api/look")[0].ok({ data: "2", live: 1, fresh: true }); await wait(); open_("/api/wall").forEach((r) => r.ok(living({ 1: "closed" }))); requests.filter((r) => !r.done).forEach(everything); await wait();
     };
     let clock = 0; const realNow = Date.now; Date.now = () => realNow() + clock;
     await play("ten seconds", () => { clock += 10000; });
-    await play("left", leaveAndReturn, () => {});
+    await play("left", () => leaveAndReturn("closed"), () => {});
+    await play("left, and the first look brings it", () => leaveAndReturn("planned"));
+    await play("hidden, and the first look brings it", hideAndShow, () => {});
     await play("slept", () => { clock += 3600000; });
     await play("slept, and the page loads before it looks", () => { clock += 3600000; }, () => draw(living({ 1: "closed" })));
     await play("the clock was set back", () => { clock -= 3600000; });
     Date.now = realNow;
-    return same(got, { "ten seconds": 1, left: 0, "left, then the next": 1, slept: 0, "slept, then the next": 1,
+    return same(got, { "ten seconds": 1, left: 0, "left, then the next": 1,
+      "left, and the first look brings it": 0, "left, and the first look brings it, then the next": 1, "hidden, and the first look brings it": 0, "hidden, and the first look brings it, then the next": 1, slept: 0, "slept, then the next": 1,
       "slept, and the page loads before it looks": 0, "slept, and the page loads before it looks, then the next": 1, "the clock was set back": 0, "the clock was set back, then the next": 1 });
   });
   await moving("after a failure the next change slides again", async () => {

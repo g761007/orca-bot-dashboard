@@ -92,6 +92,8 @@ function placeHours() {
 // same question, was fresh, and nothing came between. settled says so.
 const motion = { answer: null, question: "", columns: null, settled: false, lookedAt: 0, cards: new Map(), heads: null };
 const unsettle = () => { motion.settled = false; };
+// Nobody watched: what comes next is old news, up to the first good look after it.
+const lookAway = () => { unsettle(); motion.lookedAt = 0; };
 // Whether the page stood still since the last good look. Date.now(), because performance.now() may stop
 // while the computer sleeps. A clock that was set back counts as well.
 function stoodStill() {
@@ -209,5 +211,5 @@ async function lookForNews() {
   } finally { looking = false; }
 }
 
-document.addEventListener("visibilitychange", () => { if (document.hidden) unsettle(); else lookForNews(); });
+document.addEventListener("visibilitychange", () => { if (document.hidden) lookAway(); else lookForNews(); });
 narrow.addEventListener("change", () => { if (state.tab === "wall") renderWall(); });

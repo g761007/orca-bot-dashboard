@@ -19,7 +19,7 @@ function currentAddress(href) {
 }
 
 function showPane() {
-  if (state.tab !== "wall") unsettle(); // nobody looks for news on the other pages
+  if (state.tab !== "wall") lookAway(); // nobody looks for news on the other pages
   document.body.dataset.tab = state.tab;
   for (const el of document.querySelectorAll("[data-pane]")) el.hidden = !el.dataset.pane.split(" ").includes(state.tab);
   for (const a of $("tabs").querySelectorAll("a")) {
