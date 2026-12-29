@@ -243,6 +243,7 @@
     "wall.unreadable": "讀不到專案看板的資料。服務可能沒在執行，或還是舊版，重新啟動服務後再重新整理。",
 
     "ask.waiting": "有 {what}等你",
+    "ask.lane": "有 {what}等你",
     "ask.both": "有 {questions}、{items}等你",
     "ask.questions": "{n} 題",
     "ask.items": "{n} 件",

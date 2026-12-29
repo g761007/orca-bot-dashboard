@@ -87,6 +87,13 @@ const moreButton = (more, all, key, fk, words = "common.more") => (more
 const foldButton = (action, name, open) => `<button class="fold" data-wall="${action}" data-key="${esc(name)}" data-fk="${esc(`${action}|${name}`)}" aria-expanded="${open}"` +
   ` aria-label="${tHtml("wall.items_of", { name: projectName(name) })}" title="${tHtml(open ? "wall.fold" : "wall.unfold")}"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 3.5L5 7l3.5-3.5"/></svg></button>`;
 
+// Short, because the column is narrow. Read aloud it is the whole sentence.
+function laneQuestions(n) {
+  if (!n) return "";
+  const what = t("ask.questions", { n });
+  return ` · <span class="warn"><span aria-hidden="true">${tHtml("ask.lane", { what })}</span><span class="heard">${tHtml("ask.waiting", { what })}</span></span>`;
+}
+
 function wallLane(lane, now) {
   const open = !wallUi.folded.has(lane.name);
   const counts = Object.fromEntries(PRIORITY.map((s) => [s, lane.cells[s].count]));
@@ -97,7 +104,7 @@ function wallLane(lane, now) {
     return `<div class="wcell${cell.count ? "" : " empty"}" role="group" aria-label="${tHtml("wall.cell", { name: projectName(lane.name), status: statusName(col), n: cell.count })}"><div class="wlabel">${pill(col)}<span class="into" data-into="${col}"></span></div>${body}</div>`;
   }).join("");
   return `<section class="wgrid" aria-label="${esc(projectName(lane.name))}"><div class="wname">${foldButton("fold", lane.name, open)}` +
-    `<h2>${projectLink(lane.name, `project|${lane.name}`)}</h2><small>${tHtml("wall.open", { n: lane.open })}${lane.questions ? ` · <span class="warn">${tHtml("ask.waiting", { what: t("ask.questions", { n: lane.questions }) })}</span>` : ""}</small>${mixBar(counts)}</div>${cells}</section>`;
+    `<h2>${projectLink(lane.name, `project|${lane.name}`)}</h2><small>${tHtml("wall.open", { n: lane.open })}${laneQuestions(lane.questions)}</small>${mixBar(counts)}</div>${cells}</section>`;
 }
 
 function wallTile(p, days, now) {

@@ -142,6 +142,8 @@ a[target]{white-space:nowrap}
 .wname h2{flex:1;margin:0;font-size:var(--base);line-height:1.55}
 .wname a{color:var(--ink)}
 .wname small{width:100%}
+.wname .warn{white-space:nowrap}
+.heard{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap} /* only read aloud */
 .fold{display:grid;place-items:center;flex:none;width:21px;height:24px;padding:0;border:0;border-radius:var(--radius);background:var(--subtle);color:var(--ink);cursor:pointer}
 .fold svg{width:9px;height:9px;fill:none;stroke:currentColor;stroke-width:1.8;transition:transform var(--quick)}
 .fold:hover{background:var(--accent);color:var(--bg)}
@@ -435,10 +437,12 @@ ul.links li{display:flex;align-items:baseline;gap:var(--s2)}
   #chart{margin:var(--s3) 0}
 }
 @media(max-width:540px){
+  header{column-gap:var(--s2)}
   .brand{gap:var(--s1);font-size:var(--tiny)}
   .brand svg{width:18px}
   :root:not(:lang(zh)) header nav{order:1;width:100%} /* longer names: a line of their own */
 }
+@media(max-width:385px){header nav{order:1;width:100%}}
 @media(prefers-reduced-motion:reduce){
   *,*::before,*::after{animation:none!important;transition:none!important}
   /* the marks that are turned for good keep their shape */

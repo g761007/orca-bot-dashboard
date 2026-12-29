@@ -243,6 +243,7 @@
     "wall.unreadable": "プロジェクトボードを読み込めません。ダッシュボードが起動していないか、古いバージョンのまま動いている可能性があります。再起動してから、このページを再読み込みしてください。",
 
     "ask.waiting": "{what}があなたを待っています",
+    "ask.lane": "{what}",
     "ask.both": "{questions}と{items}があなたを待っています",
     "ask.questions": "質問{n}件",
     "ask.items": "作業{n}件",

@@ -242,6 +242,7 @@
     "wall.unreadable": "The project board could not be loaded. The dashboard may have stopped, or an older version of it is still running. Restart it, then reload this page.",
 
     "ask.waiting": "{what} waiting for you",
+    "ask.lane": "{what}",
     "ask.both": "{questions} and {items} waiting for you",
     "ask.questions": {"one": "{n} question", "other": "{n} questions"},
     "ask.items": {"one": "{n} item", "other": "{n} items"},
