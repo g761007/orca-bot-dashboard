@@ -45,13 +45,18 @@ def item_files():
 
 
 def open_questions(raw_events):
-    """How many questions of the newest ask are not answered. New questions replace the ones before."""
+    """How many questions of the newest ask are open, or None when that cannot be seen.
+
+    New questions replace the ones before. An item that went on ends them too,
+    also without an answer: it may come back for something else.
+    """
     ask, count = None, 0
     for e in raw_events:
         data = e.get("data") or {}
         if isinstance(data.get("ask"), dict):
-            ask, count = e.get("id"), len(data["ask"].get("questions") or [])
-        elif ask is not None and data.get("answers") == ask:
+            questions = data["ask"].get("questions")
+            ask, count = e.get("id"), len(questions) if isinstance(questions, list) else None
+        elif ask is not None and data.get("answers") == ask or e.get("kind") == "status" and data.get("to") != "needs_you":
             count = 0
     return count
 
@@ -103,7 +108,8 @@ class Live:
         self._db, self._cli, self._log, self._sign, self._clock = db_path, cli, log, sign, clock
         self._lock = threading.Lock()
         self._looked_at = self._items_at = self._last_sign = None
-        self._dispatches, self._asks, self._stored = {}, {}, 0  # _asks: {number: (last event, questions)}
+        self._dispatches, self._asks, self._stored = {}, {}, 0  # _asks: {number: (last event, questions)}, known ones only
+        self._unread = set()  # items whose questions could not be read
         # Replaced as a whole, so a request never sees half of it.
         self.now = {"known": False, "seen": set(), "working": set(), "steps": {}, "questions": {}}
         self.revision, self.good_at, self.items_good_at, self.error = 0, None, None, None
@@ -142,8 +148,8 @@ class Live:
             if whole:
                 raw_items, found, errors = recent
                 self._stored += bool(found)
-                if errors:
-                    raise errors[0]
+                for e in errors:  # of single items; the full sync tries them again and tells the page
+                    self._log("Looking for news in Orca: %s" % e)
                 self._dispatches = running_dispatches(raw_items)
                 self._items_at, self._last_sign, self.items_good_at = now, sign, now
             self._read_questions()
@@ -164,8 +170,24 @@ class Live:
             rows = conn.execute("SELECT number, item_last_event_id AS last FROM items WHERE status='needs_you'").fetchall()
         finally:
             conn.close()
-        self._asks = {r["number"]: self._asks[r["number"]] if self._asks.get(r["number"], (None,))[0] == r["last"]
-                      else (r["last"], open_questions(self._cli.events(r["number"]))) for r in rows}
+        asks, unread = {}, set()
+        for number, last in rows:
+            if self._asks.get(number, (None,))[0] == last:
+                asks[number] = self._asks[number]
+                continue
+            count, reason = None, "orca_odd"
+            try:
+                events = self._cli.events(number)
+                count = open_questions(events) if events else None  # every item has events
+            except Exception as e:  # never its text, which may be from the answer of Orca
+                reason = e.code if isinstance(e, OrcaError) else type(e).__name__
+            if count is not None:
+                asks[number] = (last, count)
+                continue
+            unread.add(number)  # and not kept, so that it is asked for again the next time
+            if number not in self._unread:
+                self._log("Looking for news in Orca: the questions of item %d could not be read (%s)" % (number, reason))
+        self._asks, self._unread = asks, unread
 
     def is_fresh(self):
         return self.error is None and self.good_at is not None and self._clock() - self.good_at < FRESH_MS and not sync.is_syncing()

@@ -226,7 +226,7 @@ def run_sync(db_path, cli=None, log=print, workers=4):
 def run_recent(db_path, cli, workers=4):
     """Between two full syncs: store what is new among the items that changed last.
 
-    Returns (raw items, number of items with something new, errors), or None while a
+    Returns (raw items, number of items with something new, errors of single items), or None while a
     full sync runs and before the first good one. Writes no row into syncs, because
     it does not look at everything. Raises OrcaError and sqlite3.Error.
     """
@@ -241,6 +241,7 @@ def run_recent(db_path, cli, workers=4):
         bots = cli.bots()
         for b in bots:
             store.upsert_bot(conn, b, started)
+        conn.commit()  # nobody else could write while Orca is asked
         with ThreadPoolExecutor(max_workers=workers) as pool:
             pages = list(pool.map(cli.recent_items, bots))
         raw_items = []

@@ -11,6 +11,7 @@ from http.server import ThreadingHTTPServer
 from unittest import mock
 
 from dashboard import live, server, store, sync
+from dashboard.orca_cli import OrcaError
 from dashboard.projects import ProjectMap
 from tests.fixtures import FakeCli, dispatch_link, ms, raw_ask, raw_event, raw_item, raw_worker, raw_workspace
 
@@ -34,6 +35,19 @@ class QuestionCountTest(unittest.TestCase):
 
     def test_new_questions_replace_the_ones_before(self):
         self.assertEqual(live.open_questions([raw_ask("e1", T, 3), raw_ask("e2", T, 1)]), 1)
+
+    def test_an_item_that_went_on_and_came_back_does_not_bring_old_questions(self):
+        went, came = [raw_event(e, "status", T, {"from": a, "to": b}) for e, a, b in (("e3", "needs_you", "in_progress"), ("e4", "in_progress", "needs_you"))]
+        noted = raw_event("e2", "status", T, {"from": "needs_you", "to": "needs_you"})
+        self.assertEqual(live.open_questions([raw_ask("e1", T, 3), came, noted]), 3)
+        self.assertEqual(live.open_questions([raw_ask("e1", T, 3), noted, went, came]), 0)
+        self.assertEqual(live.open_questions([raw_ask("e1", T, 3), went, raw_ask("e5", T, 1), came]), 1)
+
+    def test_questions_of_another_shape_are_not_known(self):
+        for odd in ("three", {"a": 1}, 3, None):
+            ask = raw_event("e1", "commented", T, {"ask": {"questions": odd}})
+            self.assertIsNone(live.open_questions([ask]))
+            self.assertEqual(live.open_questions([ask, self.answer("e1")]), 0)
 
 
 class StepTest(unittest.TestCase):
@@ -170,6 +184,26 @@ class LookTest(LiveCase):
         t.join(10)
         self.assertEqual(done, [(True, None)])
 
+    def test_others_can_write_while_orca_is_asked(self):
+        self.sync()
+        self.sign[0], wrote = "b", []
+        self.move(2, "done", "e3")
+        def writes(ask):
+            def asked(*args, **more):
+                conn = sqlite3.connect(self.db, timeout=0.5)  # four of these run at once
+                conn.execute("UPDATE bots SET last_seen=last_seen")
+                conn.commit()
+                conn.close()
+                wrote.append(ask.__name__)
+                return ask(*args, **more)
+            return asked
+        for name in ("bots", "recent_items", "events", "workspaces", "workers"):
+            setattr(self.cli, name, writes(getattr(self.cli, name)))
+        with mock.patch("dashboard.sync.RECENT_ITEMS", 1):  # so that the rest is asked for as well
+            self.cli.items = writes(self.cli.items)
+            self.assertTrue(self.look()["fresh"])
+        self.assertEqual(set(wrote), {"bots", "recent_items", "items", "events", "workspaces", "workers"})
+
     def test_trouble_keeps_the_last_state_and_says_so_once(self):
         self.sync()
         self.look()
@@ -237,6 +271,51 @@ class PageTest(LiveCase):
         self.assertIsNone(self.wall()["lanes"][0]["questions"])
         self.look()  # also for an item that did not change since
         self.assertEqual(self.wall()["asks"]["questions"], 3)
+
+    def test_one_item_that_cannot_be_read_does_not_stop_the_rest(self):
+        self.move(1, "needs_you", "e3", ask=3)
+        self.move(2, "needs_you", "e4", ask=2)
+        self.items["Muse"] = [raw_item(3, "Muse", "Alpha：選色", "in_progress", T, links=[dispatch_link("ctx1")])]
+        self.events[3] = [raw_event("e1", "made", T, {"status": "in_progress"})]
+        self.sync()  # everything is stored; then the service starts again and one item cannot be read
+        good, asked = self.cli.events, []
+        for trouble in (OrcaError("orca_failed", command="bot item show", exit=1), ValueError(SECRET), None):
+            self.live = live.Live(self.db, self.cli, self.logged.append, lambda: self.sign[0], lambda: self.time)
+            self.logged[:] = []
+            def events(number, after=None):
+                asked.append(number)
+                if number != 1:
+                    return good(number, after)
+                if trouble:
+                    raise trouble
+                return [SECRET]  # another shape
+            self.cli.events = events
+            states = [self.look(later) for later in (10000, 10000, live.ITEMS_MS, 10000, live.ITEMS_MS)]  # the files stay the same
+            self.assertEqual([s["fresh"] for s in states], [True] * 5)
+            self.assertEqual({s["live"] for s in states}, {states[0]["live"]})
+            wall = self.wall()
+            self.assertEqual([r["questions"] for r in wall["asks"]["rows"]], [None, 2])
+            self.assertEqual((wall["asks"]["questions"], wall["asks"]["items"], wall["live"]["error"]), (None, 2, None))
+            self.assertEqual((self.team()["Nova"], self.team()["Muse"]), (("needs_you", 1), ("working", 3)))
+            self.assertEqual(wall["lanes"][0]["cells"]["in_progress"]["items"][0]["step"], "run")
+            self.assertEqual(len(self.logged), 1)  # once, not every minute
+            self.assertNotIn(SECRET, self.logged[0])
+        self.cli.events, asked[:] = good, []
+        self.look(live.ITEMS_MS)
+        self.assertEqual(self.wall()["asks"]["questions"], 5)
+
+    def test_an_item_whose_news_cannot_be_read_does_not_stop_the_rest(self):
+        self.sync()
+        self.look()
+        self.move(2, "needs_you", "e3", ask=2)
+        self.move(1, "in_progress", "e4")
+        self.events[1] = None  # cannot be read
+        self.cli.worker_rows, self.logged[:] = [], []
+        self.assertTrue(self.look()["fresh"])
+        self.assertEqual(self.wall()["asks"]["questions"], 2)
+        self.assertIsNone(self.wall()["lanes"][0]["cells"]["in_progress"]["items"][0]["step"])
+        self.look()
+        self.assertEqual(len(self.logged), 1)
 
     def test_team(self):
         self.items["Scout"] = [raw_item(3, "Scout", "Alpha：選色", "needs_you", T, last_event="e1")]
