@@ -45,7 +45,7 @@ make start
 | `make test` | 執行單元測試，只用虛構資料 |
 | `make help` | 列出指令和變數 |
 
-執行期間每 15 分鐘同步一次，打開頁面時也會同步。按 Ctrl+C 停止。
+執行期間每 15 分鐘同步一次，打開頁面時也會同步。專案看板開著而且看得見時，另外每 10 秒看一次有沒有變動。按 Ctrl+C 停止。
 
 ## 設定
 
@@ -83,7 +83,7 @@ make start
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/zh-TW/wall-dark.png">
-  <img src="docs/screenshots/zh-TW/wall.png" alt="專案看板：一個專案一列，一種狀態一欄">
+  <img src="docs/screenshots/zh-TW/wall.png" alt="專案看板：等你回答的問題、隊員，以及一個專案一列、一種狀態一欄">
 </picture>
 
 - 一個專案一列，一種狀態一欄。有項目在等你的專案排在前面。

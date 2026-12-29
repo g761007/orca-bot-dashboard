@@ -17,7 +17,7 @@ This unofficial, read-only dashboard puts decisions first and stalled work secon
 
 ## States
 
-Hover lifts a card by 3 px and gives it an accent edge. Pressed is an inset shadow. Focus is a 3 px ring with a 2 px offset. Disabled is dashed and really disabled. A card moves in 150 ms, the theme icon turns in 180 ms, the item window opens in 200 ms. With reduced motion nothing moves.
+Hover lifts a card by 3 px and gives it an accent edge. Pressed is an inset shadow. Focus is a 3 px ring with a 2 px offset. Disabled is dashed and really disabled. A card moves in 150 ms, the theme icon turns in 180 ms, the item window opens in 200 ms. With reduced motion nothing moves. The one longer movement is a card that changes its column on the project board, see [Pages](#pages).
 
 Links, buttons and labelled selects are the native ones. A select sits in a pill with a decorative icon; a chosen bot shows its face there.
 
@@ -98,6 +98,16 @@ What picks a sentence, a question or a project out of these texts (`dashboard/te
 
 **Project board.** The headings stay on top. Projects are sorted by decisions, waits that are too long, open items and name, with No project last. A cell shows 3, 4, 3, 3 and 4 items before "N more", and the title of a closed item takes one line. From 801 to 1120 px the face, Canceled and the time move above the title; at 800 px and below everything is stacked. Four rows fit into 1440 × 900 with a normal amount of work. The page is at `/board`; its older address `/wall` leads there. In the code it is still called `wall` (`wall.js`, `/api/wall`), and `board` (`board.js`, `/api/board`) is one project.
 
+The project board follows the work while somebody looks at it:
+
+- **What waits for you** is one line at the top, and not there when nothing waits. It counts questions, not items; an item can hold several. Items that only have to be looked at are counted as items, and so is everything when the questions of one of them are not known. An item that went on without an answer and came back without a new question is one to look at. Beside a project the line is short, and read aloud it is the whole sentence. Orca has no address that opens an item from a browser, so the line says where to answer, and the titles open the item here. Nothing can be answered here.
+- **The team** can be folded; the choice is stored under `dashboard.team`. Each bot has one state, the first that fits: Needs you, Working, Waiting, Idle, Asleep (no activity for more than 24 hours), Unknown. Twelve are shown before "N more", six on narrow windows.
+- **A step** on a card in progress is a kind of work, such as Running a command. It comes from the name of the tool in use and never from a command, a file name or a chat. A card without such data has no such line.
+- **A card that changes its column** slides there in 400 ms and is then marked for 3 seconds with a frame and "Just moved", without blinking and without moving anything else. This only happens when the page saw the change: not on the first load, after another filter, a failure, a full sync, another page, time in the background or sleep of the computer. When several cards change at once, or the card is not in sight at both ends, nothing slides and the headings say "N moved in" for 3 seconds. With reduced motion the card is there at once and still marked.
+- **Today by the hour** counts the items that moved on, by bots and by the owner, each item once per hour and side. The hour that still counts says up to when. An hour after the last look at Orca is a gap.
+
+The page asks the server for news every 10 seconds, only while it is visible. The server then reads from Orca which bots are at work. It reads the newest 20 items of each bot only when the files of Orca have a new time or a minute has passed. These answers hold texts of chats, so `dashboard/live.py` keeps bot names, numbers and its own codes, and stores nothing of it. When Orca cannot be read, the page says so and keeps the last data. A single item that cannot be read stops nothing: the log says so once, and it is read again later.
+
 **Single project.** One project from plan to outcome. The title of a card opens the item; links to pull requests and other projects are separate. At 900 px and below the columns are stacked; a little above that the columns scroll sideways, not the page.
 
 **Item.** A native dialog, up to 860 px or 92 % wide and 88 % high, that scrolls inside. It opens with the focus on its close button and closes with Escape, the buttons or a click beside it. The focus then returns to where it was. Not synced yet, No longer in Orca and (not filled in) are three different things.
@@ -124,7 +134,7 @@ A chart shows only what the database knows. **A gap is not a zero.**
 - An item with an unknown time is on no day, least of all today.
 - A day is unknown before the first item, after the last successful sync, while an item number is missing (Orca numbers items one after the other), and for status changes also where an item's earlier events are gone.
 - A gap breaks the line; a day or month without data has a dash. With fewer than two known days there is no line, and a trend without any data says "Not enough data".
-- Every chart has its dates and values as text: in its label, and as a table for the activity and the trend.
+- Every chart has its dates and values as text: in its label, and as a table for the activity, the trend and the hours of today.
 
 ## If a page is added later
 

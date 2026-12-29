@@ -104,10 +104,10 @@ const firstSync = () => !!state.view && !state.view.sync.last_ok_at && !state.vi
 // ---------------------------------------------------------------- data
 // Every answer of the server comes through here. An error status, or nothing within 20
 // seconds, is a failure. The server may say what is wrong, as in problemText().
-async function getJson(url) {
-  const res = await fetch(url, { signal: AbortSignal.timeout(20000) });
+async function getJson(url, options = {}) {
+  const res = await fetch(url, { ...options, signal: AbortSignal.timeout(20000) });
   const body = await res.json();
-  if (!res.ok) throw Object.assign(new Error(), { problem: body.error });
+  if (!res.ok) throw Object.assign(new Error(), { problem: body.error, status: res.status });
   return body;
 }
 
@@ -165,6 +165,7 @@ function keepPlace() {
 function loadFailed(problem) {
   state.unread = problem;
   state.syncing = false;
+  unsettle();
   redraw(renderFailure);
 }
 
@@ -260,13 +261,16 @@ function renderSyncLine() {
   const s = state.view?.sync;
   const el = $("syncline");
   if (!s) { el.textContent = state.unread ? "" : t("sync.loading"); return; }
-  el.textContent = [s.last_ok_at ? t("sync.last", { time: fmtDateTime(s.last_ok_at) }) : t("sync.waiting"), ...(state.syncing ? [t("sync.running")] : [])].join(" · ");
+  const live = state.tab === "wall" ? state.wall?.live : null; // the project board looks more often than a sync
+  const last = fmtDateTime(Math.max(s.last_ok_at, live?.good_at ?? 0));
+  el.textContent = [s.last_ok_at ? t("sync.last", { time: last }) : t("sync.waiting"), ...(state.syncing ? [t("sync.running")] : [])].join(" · ");
   el.title = t("sync.zone");
-  el.classList.toggle("stale", !!s.last_error);
+  el.classList.toggle("stale", !!(s.last_error || live?.error));
   if (s.last_error) {
     const reason = [].concat(s.last_error).map(problemText).join(t("common.clauses"));
     setBanner("banner", tHtml(s.last_ok_at ? "sync.failed" : "sync.failed_first", { time: fmtDateTime(s.last_attempt_at), reason, last: fmtDateTime(s.last_ok_at) }), "error");
-  } else setBanner("banner", firstSync() ? tHtml("sync.first") : "", "info");
+  } else if (live?.error && s.last_ok_at) setBanner("banner", tHtml("sync.look_failed", { reason: problemText(live.error), last }), "error");
+  else setBanner("banner", firstSync() ? tHtml("sync.first") : "", "info");
 }
 
 // What needs the owner: the questions as they were asked, then the longest waits.
@@ -663,5 +667,6 @@ setUpLanguageMenu(switchLanguage);
 $("theme").onclick = switchTheme;
 renderSyncLine();
 showPane();
-loadView().then(() => { openFromHash(); syncNow(); });
+loadView().then(() => { openFromHash(); syncNow(); lookForNews(); });
 setInterval(() => { if (!document.hidden) loadView(); }, 60000);
+setInterval(lookForNews, LOOK_EVERY);

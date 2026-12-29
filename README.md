@@ -45,7 +45,7 @@ Open the address it prints, normally <http://127.0.0.1:8770/>. The first sync re
 | `make test` | Runs the unit tests, with invented data only |
 | `make help` | Lists the commands and variables |
 
-While it runs, it syncs every 15 minutes and whenever a page is opened. Stop it with Ctrl+C.
+While it runs, it syncs every 15 minutes and whenever a page is opened. While the project board is open and visible, it also looks for changes every 10 seconds. Stop it with Ctrl+C.
 
 ## Settings
 
@@ -83,7 +83,7 @@ An item is **Planned**, **In progress**, **Waiting**, **Needs you**, **Done** or
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/en/wall-dark.png">
-  <img src="docs/screenshots/en/wall.png" alt="Project board: one row per project, one column per status">
+  <img src="docs/screenshots/en/wall.png" alt="Project board: the questions for you, the team, and one row per project with one column per status">
 </picture>
 
 - One row per project, one column per status. Projects with items that need you come first.

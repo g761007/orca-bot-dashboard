@@ -47,7 +47,7 @@ make start
 | `make test` | 単体テストを実行します。使うのは架空のデータだけです |
 | `make help` | コマンドと変数の一覧を表示します |
 
-起動中は、15分ごとと、ページを開いたときに同期します。止めるには Ctrl+C を押します。
+起動中は、15分ごとと、ページを開いたときに同期します。プロジェクトボードを表示している間は、10秒ごとに変化も確認します。止めるには Ctrl+C を押します。
 
 ## 設定
 
@@ -85,7 +85,7 @@ make start
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/ja/wall-dark.png">
-  <img src="docs/screenshots/ja/wall.png" alt="プロジェクトボード：1行に1プロジェクト、1列に1ステータス">
+  <img src="docs/screenshots/ja/wall.png" alt="プロジェクトボード：あなたへの質問、メンバー、そして1行に1プロジェクト、1列に1ステータス">
 </picture>
 
 - 1行に1プロジェクト、1列に1ステータスを表示します。要対応の作業があるプロジェクトが上に来ます。

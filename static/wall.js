@@ -19,6 +19,7 @@ function currentAddress(href) {
 }
 
 function showPane() {
+  if (state.tab !== "wall") lookAway(); // nobody looks for news on the other pages
   document.body.dataset.tab = state.tab;
   for (const el of document.querySelectorAll("[data-pane]")) el.hidden = !el.dataset.pane.split(" ").includes(state.tab);
   for (const a of $("tabs").querySelectorAll("a")) {
@@ -68,7 +69,7 @@ const alsoIn = (item, fk) => (item.also.length
 function wallCard(item, project, now) {
   const fk = `item|${project}|${item.number}`;
   return ticket(item, {
-    fk, now, sub: item.status === "waiting" ? waitingReason(item.note) : "", text: item.title,
+    fk, now, sub: item.status === "waiting" ? waitingReason(item.note) : item.step ? `<b class="step">› ${tHtml(`step.${item.step}`)}</b>` : "", text: item.title,
     tip: ownText(`#${item.number} ${item.full_title}${item.note ? `\n${item.note}` : ""}`),
     by: [botName(item.bot), ...alsoIn(item, fk), ...item.prs.map(prLink)], size: isClosed(item) ? 20 : 28,
   });
@@ -80,11 +81,18 @@ function wallItems(cell, project, key, now) {
   return shown.map((i) => wallCard(i, project, now)).join("") + moreButton(cell.more, all, key, `more|${key}`);
 }
 
-const moreButton = (more, all, key, fk) => (more
-  ? `<button class="more" data-wall="more" data-key="${esc(key)}" data-fk="${esc(fk)}" aria-expanded="${all}">${all ? tHtml("common.less") : tHtml("common.more", { n: more })}</button>` : "");
+const moreButton = (more, all, key, fk, words = "common.more") => (more
+  ? `<button class="more" data-wall="more" data-key="${esc(key)}" data-fk="${esc(fk)}" aria-expanded="${all}">${all ? tHtml("common.less") : tHtml(words, { n: more })}</button>` : "");
 
 const foldButton = (action, name, open) => `<button class="fold" data-wall="${action}" data-key="${esc(name)}" data-fk="${esc(`${action}|${name}`)}" aria-expanded="${open}"` +
   ` aria-label="${tHtml("wall.items_of", { name: projectName(name) })}" title="${tHtml(open ? "wall.fold" : "wall.unfold")}"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 3.5L5 7l3.5-3.5"/></svg></button>`;
+
+// Short, because the column is narrow. Read aloud it is the whole sentence.
+function laneQuestions(n) {
+  if (!n) return "";
+  const what = t("ask.questions", { n });
+  return ` · <span class="warn"><span aria-hidden="true">${tHtml("ask.lane", { what })}</span><span class="heard">${tHtml("ask.waiting", { what })}</span></span>`;
+}
 
 function wallLane(lane, now) {
   const open = !wallUi.folded.has(lane.name);
@@ -93,10 +101,10 @@ function wallLane(lane, now) {
     const cell = lane.cells[col];
     const body = !cell.count ? '<span class="none">—</span>'
       : open ? wallItems(cell, lane.name, `${lane.name}|${col}`, now) : `<span class="folded">${tHtml("common.items", { n: cell.count })}</span>`;
-    return `<div class="wcell${cell.count ? "" : " empty"}" role="group" aria-label="${tHtml("wall.cell", { name: projectName(lane.name), status: statusName(col), n: cell.count })}"><div class="wlabel">${pill(col)}</div>${body}</div>`;
+    return `<div class="wcell${cell.count ? "" : " empty"}" role="group" aria-label="${tHtml("wall.cell", { name: projectName(lane.name), status: statusName(col), n: cell.count })}"><div class="wlabel">${pill(col)}<span class="into" data-into="${col}"></span></div>${body}</div>`;
   }).join("");
   return `<section class="wgrid" aria-label="${esc(projectName(lane.name))}"><div class="wname">${foldButton("fold", lane.name, open)}` +
-    `<h2>${projectLink(lane.name, `project|${lane.name}`)}</h2><small>${tHtml("wall.open", { n: lane.open })}</small>${mixBar(counts)}</div>${cells}</section>`;
+    `<h2>${projectLink(lane.name, `project|${lane.name}`)}</h2><small>${tHtml("wall.open", { n: lane.open })}${laneQuestions(lane.questions)}</small>${mixBar(counts)}</div>${cells}</section>`;
 }
 
 function wallTile(p, days, now) {
@@ -125,6 +133,7 @@ function renderWall() {
   const w = state.wall, box = $("wall");
   renderWallFilters();
   if (w?.failed) {
+    unsettle();
     box.innerHTML = feedback(2, tHtml("wall.unreadable"), "error");
     return;
   }
@@ -134,18 +143,19 @@ function renderWall() {
   const days = closedDays(w.closed);
   // A column with nothing in any lane gives its width to the others.
   box.style.setProperty("--wcols", WALL_COLUMNS.map(([col, weight]) => (w.lanes.some((l) => l.cells[col].count) ? `minmax(0,${weight}fr)` : "108px")).join(" "));
-  const head = `<div class="wgrid whead"><div>${tHtml("wall.projects", { n: w.lanes.length })}</div>${WALL_COLUMNS.map(([col]) => `<div>${pill(col)}</div>`).join("")}</div>`;
+  const head = `<div class="wgrid whead"><div>${tHtml("wall.projects", { n: w.lanes.length })}</div>${WALL_COLUMNS.map(([col]) => `<div>${pill(col)}<span class="into" data-into="${col}"></span></div>`).join("")}</div>`;
   const nothing = !w.lanes.length && !w.totals.closed;
   const notes = [];
   if (w.unknown_open) notes.push(feedback(4, tHtml("wall.unknown_status", { n: w.unknown_open })));
   if (!w.totals.closed && days && !nothing) notes.push(`<p class="hint">${noneClosed(days, "all|wall")}</p>`);
   if (nothing) notes.push(feedback(6, days ? tHtml("wall.empty", { n: days }) : tHtml("list.empty"), "", `<button class="btn" data-wall="clear" data-fk="wall|clear">${tHtml("common.clear")}</button>`));
-  keepFocus(() => {
-    box.innerHTML = `<div class="counters">${counters(w.totals, w.week)}</div>${notes.join("")}` +
+  drawMoving(w, () => keepFocus(() => {
+    box.innerHTML = `${askBar(w)}${teamBox(w)}<div class="counters">${counters(w.totals, w.week)}</div>${notes.join("")}` +
       (w.lanes.length ? head + w.lanes.map((l) => wallLane(l, w.now)).join("") : nothing ? "" : `<p class="hint">${w.bot ? tHtml("wall.none_open_bot", { bot: safeHtml(own(w.bot)) }) : tHtml("wall.none_open")}</p>`) +
       (w.idle.length ? `<h2 class="idlehead">${tHtml("wall.idle", { n: w.idle.length })}</h2><div class="tiles">${w.idle.map((p) => wallTile(p, days, w.now)).join("")}</div>` : "") +
-      `<footer>${tHtml("footer.wall")}</footer>`;
-  });
+      `${hoursChart(w)}<footer>${tHtml("footer.wall")}</footer>`;
+    placeHours();
+  }));
 }
 
 // Redrawing replaces the buttons, so put the keyboard focus back on the same one.
@@ -187,7 +197,8 @@ document.addEventListener("click", (e) => {
   const { wall: action, key } = el.dataset;
   if (action === "all") return setWallFilter({ wallClosed: "all" });
   if (action === "clear") return setWallFilter({ wallClosed: "7", wallBot: "" });
-  toggleIn({ fold: wallUi.folded, more: wallUi.expanded, idle: wallUi.idle }[action], key);
+  if (action === "team") foldTeam();
+  else toggleIn({ fold: wallUi.folded, more: wallUi.expanded, idle: wallUi.idle }[action], key);
   if (state.tab === "board") renderBoard(); else renderWall();
 });
 document.addEventListener("change", (e) => {

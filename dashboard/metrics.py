@@ -18,6 +18,7 @@ ALL_STATUSES = OPEN_STATUSES + CLOSED_STATUSES
 DESIGN_BOT_ORDER = ("Nexus", "Nova", "Atlas", "Muse", "Scout", "Builder",
                     "Critic", "Sentinel", "Watchdog", "Librarian")
 STALL_DAYS = 3
+HOUR_MS = 3600000
 DAY_MS = 86400000  # for time that has passed; a calendar day can be shorter or longer
 
 
@@ -215,6 +216,34 @@ def week_charts(data, now_ms, bot=None, roster=()):
         "activity": {name: [n if ok else None for n, ok in zip(counts, events_known)]
                      for name, counts in activity.items()},
     }
+
+
+def today_hours(data, now_ms, seen_ms=None, bot=None):
+    """Items that moved on per hour of today, by bots and by the owner; each item once per hour and side.
+
+    Moved on: made, put into another status, or commented on. seen_ms is when the items were last looked
+    at after the last sync. The hour that holds "until" still counts; None is a gap. Returns None when
+    nothing is known about today.
+    """
+    last = last_ok_sync(data)
+    until = max(last["finished_at"] if last else 0, seen_ms or 0)
+    first = date_start_ms(local_date(now_ms))
+    starts = list(range(first, now_ms + 1, HOUR_MS))
+    moved = {side: [set() for _ in starts] for side in ("bot", "owner")}
+    items = [i for i in data["items"] if not bot or (i.get("bot") or None) == bot]
+    for it in items:
+        for e in data["events"].get(it["number"], []):
+            at = e.get("at")
+            if at is not None and first <= at <= now_ms and e.get("actor_kind") in moved \
+                    and (entered_status(e) or e.get("kind") == "commented"):
+                moved[e["actor_kind"]][(at - first) // HOUR_MS].add(it["number"])
+    missing = missing_items(data["items"]) + missing_history(items, data["events"])
+    first_ms = first_known_ms(data["items"])
+    hours = []
+    for n, start in enumerate(starts):
+        known = is_known(start, start + HOUR_MS, first_ms, until, missing)
+        hours.append({"at": start, **{side: len(sets[n]) if known else None for side, sets in moved.items()}})
+    return {"until": until, "hours": hours} if any(h["bot"] is not None for h in hours) else None
 
 
 def bot_order(bots, item_bots):

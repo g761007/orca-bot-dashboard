@@ -10,7 +10,7 @@ from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlparse
 
-from . import avatars, board, metrics, priority, projects, store, sync, wall
+from . import avatars, board, live, metrics, priority, projects, store, sync, wall
 from .messages import Problem
 
 HOST = "127.0.0.1"
@@ -60,7 +60,8 @@ def _load_project_map(path):
         return None, e
 
 
-def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH):
+def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH, now_live=None):
+    now_live = now_live or live.Live(db_path, log=log)
     avatars_path = os.path.join(os.path.dirname(projects_path), "avatars")
 
     def start_background_sync():
@@ -160,8 +161,10 @@ def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH):
                 try:
                     data, now = store.load_all(conn), sync.now_ms()
                     if url.path == "/api/wall":
-                        return self._send(200, dict(wall.build_wall(data, now, project_map, closed, bot),
-                                                    week=metrics.week_charts(data, now, bot)))
+                        answer = dict(wall.build_wall(data, now, project_map, closed, bot),
+                                      week=metrics.week_charts(data, now, bot),
+                                      today=metrics.today_hours(data, now, now_live.items_good_at, bot))
+                        return self._send(200, live.add_to_wall(answer, data, now_live, project_map))
                     name = (parse_qs(url.query).get("name") or [""])[0]
                     return self._send(200, board.build_board(
                         data, now, project_map, name, lambda n: store.load_item_content(conn, n), closed, bot))
@@ -209,6 +212,17 @@ def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH):
                 return
             if urlparse(self.path).path == "/api/sync":
                 return self._send(202, {"state": start_background_sync()})
+            if urlparse(self.path).path == "/api/look":  # from a project board that somebody can see
+                now_live.look()
+                try:
+                    conn = store.connect_readonly(db_path)
+                    try:
+                        return self._send(200, now_live.state(conn))
+                    finally:
+                        conn.close()
+                except sqlite3.Error as e:
+                    log("The database cannot be read: %s" % e)
+                    return self._fail(503, "db_not_read")
             return self._fail(404, "not_found")
 
     return Handler

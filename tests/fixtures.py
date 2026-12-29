@@ -52,6 +52,30 @@ def raw_event(eid, kind, at, data=None, actor="bot"):
             "data": data or {}, "at": at}
 
 
+def raw_workspace(bot, status="inactive", agents=(), secret="SECRET-CHAT"):
+    """agents: [(session id, state, tool name)]. Every text in it is one that must never get out."""
+    return {"bot": bot, "status": status, "path": "/Users/x/" + secret, "branch": secret, "comment": secret, "preview": secret,
+            "displayName": secret, "agents": [
+                {"orcaSessionId": sid, "state": state, "toolName": tool, "toolInput": secret, "prompt": secret, "taskTitle": secret,
+                 "lastAssistantMessage": secret, "conversationName": secret, "botLatestRequest": {"from": secret, "text": secret}}
+                for sid, state, tool in agents]}
+
+
+def raw_worker(dispatch, session, activity="working", secret="SECRET-CHAT"):
+    return {"dispatchId": dispatch, "taskId": secret, "resource": {"endpointIncarnation": "inc:" + session},
+            "projection": {"stage": {"activity": activity, "detail": secret}}}
+
+
+def dispatch_link(ref, state="working", secret="SECRET-CHAT"):
+    return {"kind": "dispatch", "ref": ref, "state": state, "latest": secret, "report": secret}
+
+
+def raw_ask(eid, at, questions, secret="Which one?"):
+    """A comment of a bot with questions for the owner."""
+    return raw_event(eid, "commented", at, {"text": "Please decide", "ask": {"questions": [
+        {"prompt": "%s %d" % (secret, n), "options": [{"label": "a"}, {"label": "b"}]} for n in range(questions)]}})
+
+
 def raw_message(mid, from_handle, to_handle, created, delivered, payload="{}", mtype="handoff"):
     return {
         "id": mid, "run_id": "run_x", "delivery_contract": "current_delivery",
@@ -73,6 +97,8 @@ class FakeCli:
         self.chats_by_bot = chats or {}
         self.fail = fail or set()
         self.event_calls = []
+        self.recent_calls = []
+        self.workspace_rows, self.worker_rows = [], []
 
     def bots(self):
         if "bots" in self.fail:
@@ -85,6 +111,22 @@ class FakeCli:
 
     def items(self, bot):
         return self.items_by_bot.get(bot, [])
+
+    def recent_items(self, bot):
+        if "items" in self.fail:
+            from dashboard.orca_cli import OrcaError
+            raise OrcaError("orca_failed", command="bot item list", exit=1)
+        self.recent_calls.append(bot)
+        return sorted(self.items(bot), key=lambda i: -i["updatedAt"])[:20]
+
+    def workspaces(self):
+        if "workspaces" in self.fail:
+            from dashboard.orca_cli import OrcaError
+            raise OrcaError("orca_failed", command="worktree ps", exit=1)
+        return self.workspace_rows
+
+    def workers(self):
+        return self.worker_rows
 
     def events(self, number, after=None):
         self.event_calls.append((number, after))
