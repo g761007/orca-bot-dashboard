@@ -9,14 +9,15 @@ from datetime import datetime, timezone
 
 from . import messages, store
 from .messages import Problem
-from .orca_cli import OrcaCli, OrcaError
+from .orca_cli import RECENT_ITEMS, OrcaCli, OrcaError
 from .privacy import mask_text, pr_ref_parts, pr_url
 
 OWNER_LABEL = "擁有者"  # as stored since the first version; the pages go by actor_kind and translate it
 RETRY_ALWAYS_MS = 2 * 3600000
 RETRY_EVERY = 8  # rounds, about two hours
 
-_lock = threading.Lock()
+_lock = threading.Lock()  # held by a full sync
+_writing = threading.Lock()  # held by a full sync or a look at the newest items
 
 
 def now_ms():
@@ -211,8 +212,9 @@ def run_sync(db_path, cli=None, log=print, workers=4):
         return False, str(Problem("sync_running"))
     conn = None
     try:
-        conn = store.connect(db_path, log=log)
-        return _run(conn, cli, log, workers)
+        with _writing:
+            conn = store.connect(db_path, log=log)
+            return _run(conn, cli, log, workers)
     except sqlite3.Error as e:  # so this round could not be recorded either
         return False, str(Problem("db_not_written", reason=str(e)))
     finally:
@@ -221,8 +223,87 @@ def run_sync(db_path, cli=None, log=print, workers=4):
         _lock.release()
 
 
+def run_recent(db_path, cli, workers=4):
+    """Between two full syncs: store what is new among the items that changed last.
+
+    Returns (raw items, number of items with something new, errors), or None while a
+    full sync runs and before the first good one. Writes no row into syncs, because
+    it does not look at everything. Raises OrcaError and sqlite3.Error.
+    """
+    if _lock.locked() or not _writing.acquire(blocking=False):
+        return None
+    conn = None
+    try:
+        conn = store.connect(db_path)
+        if not conn.execute("SELECT 1 FROM syncs WHERE ok=1 LIMIT 1").fetchone():
+            return None
+        started, errors = now_ms(), []
+        bots = cli.bots()
+        for b in bots:
+            store.upsert_bot(conn, b, started)
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            pages = list(pool.map(cli.recent_items, bots))
+        raw_items = []
+        for b, page in zip(bots, pages):
+            # A full page with nothing but news: there may be more behind it.
+            if len(page) >= RECENT_ITEMS and all(_is_new(conn, raw) for raw in page):
+                page = cli.items(b)
+            raw_items.extend(page)
+        found, _, _ = _store_items(conn, cli, raw_items, started, errors, workers)
+        return raw_items, found, errors
+    finally:
+        if conn:
+            conn.close()
+        _writing.release()
+
+
 def is_syncing():
     return _lock.locked()
+
+
+def _is_new(conn, raw):
+    state = store.item_sync_state(conn, int(raw["number"]))
+    return not state or state["item_last_event_id"] != raw.get("lastEventId")
+
+
+def _store_items(conn, cli, raw_items, started, errors, workers, round_number=None):
+    """Store the items and the events they are missing. Returns (items with something to read, new events, incomplete).
+
+    round_number is for a full sync, which also tries again what could not be read completely before.
+    """
+    bots_by_id = bot_ids(raw_items)
+    need_events = []
+    for raw in raw_items:
+        row = parse_item(raw)
+        new, state = _is_new(conn, raw), store.item_sync_state(conn, row["number"])
+        store.upsert_item(conn, row, started)
+        last_id = raw.get("lastEventId")
+        if state and state["events_complete"] and state["content_synced"]:
+            if new:
+                need_events.append((row["number"], state["events_cursor"], last_id))
+        # Not everything is here, so read all events. events_complete without
+        # content_synced is a v1 database: comments and notes are filled in once.
+        elif new or round_number is not None and (state["events_complete"] or _try_again(state, raw, started, round_number)):
+            need_events.append((row["number"], None, last_id))
+    conn.commit()
+
+    events_added = incomplete = 0
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = [pool.submit(_fetch_events, cli, n, after, bots_by_id) for n, after, _ in need_events]
+        for (number, _, last_id), fut in zip(need_events, futures):
+            try:
+                evs = fut.result()
+            except Exception as e:  # one unreadable item must not stop the others
+                errors.append(e if isinstance(e, OrcaError)
+                              else Problem("item_unreadable", number=number, type=type(e).__name__))
+                store.mark_events_unread(conn, number, last_id)
+                incomplete += 1
+            else:
+                events_added += store.insert_events(conn, number, evs)
+                cursor = evs[-1]["event_id"] if evs else None
+                incomplete += not store.mark_events_read(conn, number, last_id, cursor)
+            conn.commit()
+    return len(need_events), events_added, incomplete
 
 
 def _run(conn, cli, log, workers):
@@ -248,41 +329,9 @@ def _run(conn, cli, log, workers):
         raw_items = []
         for b in bots:
             raw_items.extend(cli.items(b))
-        bots_by_id = bot_ids(raw_items)
-        need_events = []
-        for raw in raw_items:
-            row = parse_item(raw)
-            state = store.item_sync_state(conn, row["number"])
-            store.upsert_item(conn, row, started)
-            items_seen += 1
-            last_id = raw.get("lastEventId")
-            new = not state or state["item_last_event_id"] != last_id
-            if state and state["events_complete"] and state["content_synced"]:
-                if new:
-                    need_events.append((row["number"], state["events_cursor"], last_id))
-            # Not everything is here, so read all events. events_complete without
-            # content_synced is a v1 database: comments and notes are filled in once.
-            elif new or state["events_complete"] or _try_again(state, raw, started, sync_id):
-                need_events.append((row["number"], None, last_id))
-        conn.commit()
-        log("items: %d (%d with something new)" % (items_seen, len(need_events)))
-
-        incomplete = 0
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            futures = [pool.submit(_fetch_events, cli, n, after, bots_by_id) for n, after, _ in need_events]
-            for (number, _, last_id), fut in zip(need_events, futures):
-                try:
-                    evs = fut.result()
-                except Exception as e:  # one unreadable item must not stop the others
-                    errors.append(e if isinstance(e, OrcaError)
-                                  else Problem("item_unreadable", number=number, type=type(e).__name__))
-                    store.mark_events_unread(conn, number, last_id)
-                    incomplete += 1
-                else:
-                    events_added += store.insert_events(conn, number, evs)
-                    cursor = evs[-1]["event_id"] if evs else None
-                    incomplete += not store.mark_events_read(conn, number, last_id, cursor)
-                conn.commit()
+        items_seen = len(raw_items)
+        found, events_added, incomplete = _store_items(conn, cli, raw_items, started, errors, workers, sync_id)
+        log("items: %d (%d with something new)" % (items_seen, found))
         log("events: %d new" % events_added + (" (%d items could not be read completely; they will be read again)" % incomplete if incomplete else ""))
 
         for raw in cli.inbox():

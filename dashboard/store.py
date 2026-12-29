@@ -307,6 +307,9 @@ def finish_sync(conn, sync_id, now, ok, error=None, items_seen=0, events_added=0
 def load_all(conn):
     """Everything the view needs, as plain dicts."""
     bots = [r["name"] for r in conn.execute("SELECT name FROM bots ORDER BY first_seen, name")]
+    # The ones that Orca had when it was asked last.
+    bots_now = [r["name"] for r in conn.execute(
+        "SELECT name FROM bots WHERE last_seen=(SELECT MAX(last_seen) FROM bots) ORDER BY first_seen, name")]
     items = []
     for r in conn.execute("SELECT * FROM items ORDER BY number"):
         d = dict(r)
@@ -327,7 +330,7 @@ def load_all(conn):
     syncs = [dict(r) for r in conn.execute(
         "SELECT * FROM syncs WHERE id > (SELECT MAX(id) FROM syncs) - 50 "
         "OR id = (SELECT MAX(id) FROM syncs WHERE ok=1) ORDER BY id DESC")]
-    return {"bots": bots, "items": items, "events": events, "messages": messages, "syncs": syncs}
+    return {"bots": bots, "bots_now": bots_now, "items": items, "events": events, "messages": messages, "syncs": syncs}
 
 
 def is_bot(conn, name):

@@ -10,6 +10,7 @@ _CANDIDATES = (
     "/Applications/Orca.app/Contents/Resources/bin/orca",
     os.path.expanduser("~/Applications/Orca.app/Contents/Resources/bin/orca"),
 )
+RECENT_ITEMS = 20  # per bot, when only the newest changes are of interest
 CHILD_UMASK = -1  # -1 leaves it as it is
 
 
@@ -83,6 +84,18 @@ class OrcaCli:
             if not cursor or not page.get("items"):
                 break
         return out
+
+    def recent_items(self, bot):
+        """The items that changed last, newest change first."""
+        return self.run("bot", "item", "list", "--bot=" + bot, "--all", "--limit", str(RECENT_ITEMS)).get("items", [])
+
+    def workspaces(self):
+        """Workspaces with activity in the last day. Holds texts of chats: see live.py for what is taken from it."""
+        return self.run("worktree", "ps", "--since", "1d", "--limit", "500").get("worktrees", [])
+
+    def workers(self):
+        """Workers that are running. Holds texts, too."""
+        return self.run("orchestration", "worker-list", "--terminal-state", "active", "--full").get("workers", [])
 
     def events(self, number, after=None):
         """All events of an item after `after` (or from the start)."""

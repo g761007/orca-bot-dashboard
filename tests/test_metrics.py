@@ -277,5 +277,64 @@ class BuildViewTest(unittest.TestCase):
         self.assertFalse(w[0]["covered"])  # before the oldest item: gap, not zero
 
 
+class TodayTest(unittest.TestCase):
+    """The chart of today: items per hour, bots and owner apart."""
+
+    def hours(self, events, now, until=None, items=None, **kw):
+        numbers = sorted(events)
+        items = items or [{"number": n, "bot": "Nova", "created_at": ms(2025, 1, 1), "events_complete": 1, "first_seen": 1} for n in numbers]
+        events = {n: [{"kind": "made", "at": ms(2025, 1, 1), "to_status": "planned", "actor_kind": "bot"}] + evs for n, evs in events.items()}
+        data = {"items": items, "events": events, "syncs": [{"ok": 1, "finished_at": until or now}]}
+        return metrics.today_hours(data, now, **kw)
+
+    def ev(self, at, actor="bot", kind="commented", **more):
+        return {"kind": kind, "at": at, "actor_kind": actor, **more}
+
+    def test_items_are_counted_once_per_hour_and_side(self):
+        use_zone(self, "Asia/Taipei")
+        d = lambda h, m=0: ms(2026, 12, 17, h, m)
+        t = self.hours({1: [self.ev(d(0)), self.ev(d(0, 59)), self.ev(d(1)), self.ev(d(1, 5), "owner"), self.ev(d(1, 6), "orca")],
+                        2: [self.ev(d(1, 7)), self.ev(d(1, 8), kind="linked"),
+                            self.ev(d(2), kind="status", from_status="waiting", to_status="waiting")]}, d(2, 30))
+        self.assertEqual([(h["bot"], h["owner"]) for h in t["hours"]], [(1, 0), (2, 1), (0, 0)])
+        self.assertEqual([h["at"] for h in t["hours"]], [d(0), d(1), d(2)])
+
+    def test_midnight_belongs_to_the_new_day_of_this_computer(self):
+        use_zone(self, "Asia/Taipei")
+        events = {1: [self.ev(ms(2026, 12, 16, 23, 59)), self.ev(ms(2026, 12, 17, 0, 0))]}
+        now = ms(2026, 12, 17, 0, 10)
+        self.assertEqual(self.hours(events, now)["hours"], [{"at": ms(2026, 12, 17), "bot": 1, "owner": 0}])
+        use_zone(self, "UTC")  # there it is still the day before, at 16:10
+        t = self.hours(events, now)
+        self.assertEqual((len(t["hours"]), t["hours"][-2]["bot"], t["hours"][-1]["bot"]), (17, 1, 1))
+
+    def test_days_with_a_clock_change(self):
+        use_zone(self, "America/New_York")
+        for day, hours in ((ms(2025, 3, 10, 11, 30), 23), (ms(2025, 11, 3, 12, 30), 25)):  # 23:30 there
+            t = self.hours({1: [self.ev(day)]}, day)
+            self.assertEqual((len(t["hours"]), t["hours"][-1]["bot"]), (hours, 1))
+
+    def test_an_hour_after_the_last_look_is_a_gap(self):
+        use_zone(self, "Asia/Taipei")
+        d = lambda h, m=0: ms(2026, 12, 17, h, m)
+        events = {1: [self.ev(d(0, 5))]}
+        self.assertEqual([h["bot"] for h in self.hours(events, d(3, 1), until=d(1, 30))["hours"]], [1, 0, None, None])
+        t = self.hours(events, d(3, 1), until=d(1, 30), seen_ms=d(3))
+        self.assertEqual(([h["bot"] for h in t["hours"]], t["until"]), ([1, 0, 0, 0], d(3)))
+
+    def test_nothing_known_about_today_is_no_chart(self):
+        use_zone(self, "Asia/Taipei")
+        self.assertIsNone(self.hours({1: []}, ms(2026, 12, 17, 9), until=ms(2026, 12, 16, 20)))
+        self.assertIsNone(metrics.today_hours({"items": [], "events": {}, "syncs": []}, ms(2026, 12, 17, 9)))
+
+    def test_one_bot(self):
+        use_zone(self, "Asia/Taipei")
+        at = ms(2026, 12, 17, 0, 5)
+        items = [{"number": n, "bot": b, "created_at": ms(2025, 1, 1), "events_complete": 1, "first_seen": 1} for n, b in ((1, "Nova"), (2, "Atlas"))]
+        events = {1: [self.ev(at)], 2: [self.ev(at)]}
+        self.assertEqual(self.hours(events, at, items=items)["hours"][0]["bot"], 2)
+        self.assertEqual(self.hours(events, at, items=items, bot="Nova")["hours"][0]["bot"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()
