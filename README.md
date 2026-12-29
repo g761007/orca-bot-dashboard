@@ -45,7 +45,7 @@ Open the address it prints, normally <http://127.0.0.1:8770/>. The first sync re
 | `make test` | Runs the unit tests, with invented data only |
 | `make help` | Lists the commands and variables |
 
-While it runs, it syncs every 15 minutes and whenever a page is opened. Stop it with Ctrl+C.
+While it runs, it syncs every 15 minutes and whenever a page is opened. While the project board is open and visible, it also looks for changes every 10 seconds. Stop it with Ctrl+C.
 
 ## Settings
 

@@ -185,7 +185,7 @@ a[target]{white-space:nowrap}
 .step{color:var(--blue)}
 .into{margin-left:var(--s2);color:var(--ink);font-size:var(--small);font-weight:700;white-space:nowrap}
 .sliding{z-index:3;pointer-events:none}
-.moved{box-shadow:inset 0 0 0 3px var(--ink),var(--lift)}
+.ticket.moved{box-shadow:inset 0 0 0 3px var(--ink),var(--lift)}
 .just{position:absolute;left:50%;bottom:-13px;z-index:2;min-width:112px;padding:2px var(--s3);transform:translateX(-50%);border-radius:6px;background:var(--ink);color:var(--sheet);font-size:var(--small);line-height:21px;text-align:center;white-space:nowrap;pointer-events:none}
 .tight .just{left:auto;right:6px;bottom:auto;top:50%;min-width:0;padding:0 6px;transform:translateY(-50%)}
 .hours{display:grid;grid-template-columns:210px minmax(0,1fr);gap:var(--s2) var(--s4);margin-top:var(--s6);padding:20px;border:var(--border);border-radius:14px;background:var(--sheet)}
@@ -205,7 +205,8 @@ a[target]{white-space:nowrap}
 .field hr{position:absolute;inset:calc(24px + 120px*(1 - var(--v))) 0 auto;margin:0;border:0;border-top:var(--border)}
 .field>div{position:relative;flex:1 0 64px;text-align:center}
 .field>div>div{display:flex;align-items:flex-end;justify-content:center;gap:var(--s2);height:120px}
-.field span{width:28px}
+.field .until{flex-basis:92px}
+.field span{width:clamp(16px,28%,28px)}
 .field span b{display:block;font-size:var(--small);line-height:18px}
 .field span i{display:block;height:calc(var(--v)*120px)}
 .field small{display:block;padding-top:var(--s1);line-height:1.35;white-space:nowrap}
@@ -351,7 +352,6 @@ ul.links li{display:flex;align-items:baseline;gap:var(--s2)}
 @media(max-width:1250px){.bcols{overflow-x:auto;padding:var(--s1)}}
 @media(max-width:1120px){
   .team ul{grid-template-columns:repeat(4,minmax(0,1fr))}
-  .field span{width:16px}
   .wgrid{grid-template-columns:110px var(--wcols)}
   .wgrid>div{padding-inline:3px}
   .wgrid>.wname{gap:3px}
