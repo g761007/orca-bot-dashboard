@@ -85,7 +85,7 @@ make start
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/ja/wall-dark.png">
-  <img src="docs/screenshots/ja/wall.png" alt="プロジェクトボード：1行に1プロジェクト、1列に1ステータス">
+  <img src="docs/screenshots/ja/wall.png" alt="プロジェクトボード：あなたへの質問、メンバー、そして1行に1プロジェクト、1列に1ステータス">
 </picture>
 
 - 1行に1プロジェクト、1列に1ステータスを表示します。要対応の作業があるプロジェクトが上に来ます。

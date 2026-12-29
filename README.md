@@ -83,7 +83,7 @@ An item is **Planned**, **In progress**, **Waiting**, **Needs you**, **Done** or
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/en/wall-dark.png">
-  <img src="docs/screenshots/en/wall.png" alt="Project board: one row per project, one column per status">
+  <img src="docs/screenshots/en/wall.png" alt="Project board: the questions for you, the team, and one row per project with one column per status">
 </picture>
 
 - One row per project, one column per status. Projects with items that need you come first.

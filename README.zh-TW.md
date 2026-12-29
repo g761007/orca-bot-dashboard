@@ -83,7 +83,7 @@ make start
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/zh-TW/wall-dark.png">
-  <img src="docs/screenshots/zh-TW/wall.png" alt="專案看板：一個專案一列，一種狀態一欄">
+  <img src="docs/screenshots/zh-TW/wall.png" alt="專案看板：等你回答的問題、隊員，以及一個專案一列、一種狀態一欄">
 </picture>
 
 - 一個專案一列，一種狀態一欄。有項目在等你的專案排在前面。
