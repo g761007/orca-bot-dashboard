@@ -488,7 +488,7 @@ async function start(tab, project = "") {
   async function board_(places) {
     await start("wall"); choose("zh-Hant-TW");
     byId("stage").hidden = false; box.style.cssText = "position:fixed;inset:0";
-    slides.length = 0; motion.settled = false; motion.columns = null;
+    slides.length = 0; motion.settled = false; motion.columns = null; motion.lookedAt = Date.now();
     draw(living(places)); timers.length = 0;
   }
   const leave = () => { byId("stage").hidden = true; box.style.cssText = ""; delete stillness.matches; delete document.hidden; };
@@ -522,6 +522,30 @@ async function start(tab, project = "") {
     await look("hidden", () => { set(document, "hidden", true); document.dispatchEvent(new Event("visibilitychange")); });
     await look("nothing between", () => {});
     return same(got, { first: 0, filter: 0, failure: 0, "no service": 0, "during a sync": 0, hidden: 0, "nothing between": 1 });
+  });
+  await moving("nothing slides after the board was left, or after the computer slept", async () => {
+    const got = {}, tick = async (data, places) => { // what happens every ten seconds
+      requests.length = 0; lookForNews(); await wait(); open_("/api/look")[0].ok({ data, live: 1, fresh: true }); await wait();
+      open_("/api/wall").forEach((r) => r.ok(living(places))); requests.filter((r) => !r.done).forEach(everything); await wait();
+    };
+    const play = async (name, between, last = () => tick("2", { 1: "closed" })) => {
+      await board_({ 1: "planned" }); known = null; await tick("1", { 1: "planned" }); await tick("1", { 1: "planned" });
+      await between(); await last(); got[name] = slides.length;
+      if (!got[name]) { await tick("3", { 1: "closed" }); await tick("4", { 1: "waiting" }); got[name + ", then the next"] = slides.length; }
+    };
+    const leaveAndReturn = async () => {
+      requests.length = 0;
+      for (const tab of ["overview", "wall"]) { state.tab = tab; showPane(); loadView(); await wait(); open_("/api/wall").forEach((r) => r.ok(living({ 1: "closed" }))); requests.filter((r) => !r.done).forEach(everything); await wait(); }
+    };
+    let clock = 0; const realNow = Date.now; Date.now = () => realNow() + clock;
+    await play("ten seconds", () => { clock += 10000; });
+    await play("left", leaveAndReturn, () => {});
+    await play("slept", () => { clock += 3600000; });
+    await play("slept, and the page loads before it looks", () => { clock += 3600000; }, () => draw(living({ 1: "closed" })));
+    await play("the clock was set back", () => { clock -= 3600000; });
+    Date.now = realNow;
+    return same(got, { "ten seconds": 1, left: 0, "left, then the next": 1, slept: 0, "slept, then the next": 1,
+      "slept, and the page loads before it looks": 0, "slept, and the page loads before it looks, then the next": 1, "the clock was set back": 0, "the clock was set back, then the next": 1 });
   });
   await moving("after a failure the next change slides again", async () => {
     await board_({ 1: "in_progress" });

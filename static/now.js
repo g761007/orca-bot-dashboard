@@ -3,7 +3,7 @@
 // today, and a card that slides when its item changes its column. Loaded after wall.js, before app.js.
 // Titles and names are untrusted: every value goes through esc() or own().
 
-const LOOK_EVERY = 10000, SLIDE = 400, MARK = 3000; // ms
+const LOOK_EVERY = 10000, LOOK_GAP = 30000, SLIDE = 400, MARK = 3000; // ms
 const TEAM_KEY = "dashboard.team"; // "folded", or not there
 const TEAM_ICON = { needs_you: "!", waiting: "Ⅱ", working: "▶\uFE0E", idle: "○", asleep: "Zz", unknown: "?" };
 const TEAM_TONE = { needs_you: "needs_you", waiting: "waiting", working: "in_progress" };
@@ -90,8 +90,14 @@ function placeHours() {
 // ---------------------------------------------------------------- cards that change their column
 // A card may only slide when the page saw the change happen: the answer before this one was to the
 // same question, was fresh, and nothing came between. settled says so.
-const motion = { answer: null, question: "", columns: null, settled: false, cards: new Map(), heads: null };
+const motion = { answer: null, question: "", columns: null, settled: false, lookedAt: 0, cards: new Map(), heads: null };
 const unsettle = () => { motion.settled = false; };
+// Whether the page stood still since the last good look. Date.now(), because performance.now() may stop
+// while the computer sleeps. A clock that was set back counts as well.
+function stoodStill() {
+  const gap = Date.now() - motion.lookedAt;
+  return gap < 0 || gap > LOOK_GAP;
+}
 
 function wallColumns(w) {
   const at = new Map();
@@ -104,7 +110,7 @@ function wallColumns(w) {
 // [[number, new column]] of a new answer, or nothing when the changes are old news.
 function wallMoves(w) {
   if (motion.answer === w) return []; // the same answer drawn again
-  const columns = wallColumns(w), before = motion.columns, question = `${w.closed}|${w.bot}`, seen = motion.settled && motion.question === question;
+  const columns = wallColumns(w), before = motion.columns, question = `${w.closed}|${w.bot}`, seen = motion.settled && motion.question === question && !stoodStill();
   Object.assign(motion, { answer: w, question, columns, settled: !!w.live?.fresh });
   if (seen) return [...columns].filter(([n, column]) => before.has(n) && before.get(n) !== column);
   motion.cards.clear();
@@ -193,7 +199,8 @@ async function lookForNews() {
       unsettle();
       return await loadView(); // it says what is wrong
     }
-    if (!news.fresh) unsettle();
+    if (!news.fresh || stoodStill()) unsettle();
+    if (news.fresh) motion.lookedAt = Date.now();
     const before = known;
     known = news;
     if (state.unread || before?.data !== news.data) await loadView();
