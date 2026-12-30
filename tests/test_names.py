@@ -29,6 +29,29 @@ class MentionTest(unittest.TestCase):
         for text in ("**Star** Quest", "star\\_quest", "`star`-`quest`", "~~Star~~Quest"):
             self.assertTrue(found(text, "Star Quest"), text)
 
+    def test_signs_between_the_words(self):
+        for text in ("Star+Quest", "Star/Quest", "Star\u00b7Quest", "Star\u2013Quest", "Star\u2011Quest", "Star\u2010Quest", "STAR + QUEST", "~/a/star/quest/b.py",
+                     "https://x.org/star/quest", "https://x.org/star%2Fquest"):
+            for name in ("Star Quest", "StarQuest", "star-quest", "Star+Quest", "Star/Quest", "Star\u2011Quest"):
+                self.assertTrue(found(text, name), (text, name))
+        for text in ("star, quest", "star (quest)", "star & quest", "star/quests", "tristar/quest"):
+            self.assertFalse(found(text, "Star Quest"), text)
+
+    def test_a_name_of_one_word_is_not_found_in_pieces(self):
+        for text in ("dra+gon", "dra/gon", "C/D", "a C library", "C+", "C +"):
+            for name in ("Dragon", "C++"):
+                self.assertFalse(found(text, name), (text, name))
+        for text in ("C++", "C++/Rust", "a/C++"):
+            self.assertTrue(found(text, "C++"), text)
+
+    def test_a_sign_can_also_stand_between_two_projects(self):
+        """So what it joins is not surely the longer name that is shown, and the hidden one counts."""
+        for text in ("Star + Quest", "Star/Quest", "star\u00b7quest", "Star \u2013 Quest"):
+            self.assertTrue(found(text, "Star", "Star Quest"), text)
+        for text in ("Star Quest", "star-quest", "StarQuest"):
+            self.assertFalse(found(text, "Star", "Star Quest"), text)
+        self.assertFalse(found("Star+Quest: a", "Star", "Star+Quest"))  # that is its own name
+
     def test_short_names_digits_and_signs(self):
         self.assertTrue(found("fix ai-tool", "AI"))
         self.assertFalse(found("the main thing said", "AI"))
@@ -71,6 +94,8 @@ class FolderTest(unittest.TestCase):
         for text in ("ask acme/fern", "~/work/dragon/dragon-ios", "the dragon app"):
             self.assertTrue(found(clean(text), "Acme") or found(clean(text), "Dragon"), text)
         self.assertEqual(without_anywhere([])("a/b"), "a/b")
+        self.assertFalse(found(clean("star ~/work/dragon/quest"), "Star Quest"))  # what was around a folder is no name
+        self.assertTrue(found(clean("see ~/work/dragon/star/quest"), "Star Quest"))
 
     def test_a_folder_of_few_projects_or_few_items_still_does(self):
         self.assertEqual(common_folders(self.LINKS, dict.fromkeys(self.LINKS, ["Fern", "Moss"])), [])
@@ -91,7 +116,8 @@ class TimeTest(unittest.TestCase):
     def test_looking_for_names(self):
         hidden = [Name("Dragon %d" % n) for n in range(300)]
         start = time.thread_time()
-        mentions(["dragon " * 15000], hidden, [])
+        for text in ("dragon " * 15000, "dragon/" * 15000, "dragon" + "+/" * 50000, "dragon + " * 12000):
+            mentions([text], hidden, hidden)
         self.assertLess(time.thread_time() - start, 3)
 
 

@@ -151,10 +151,10 @@ A view shows some projects and hides all others. All shows everything and is alw
 
 - Upper and lower case, full-width letters and invisible characters make no difference. An address counts as it is and with its `%20` and the like written out.
 - A name in Latin letters has to be a word of its own. `-`, `_`, a full stop, a digit and a new capital letter end a word: `Dragon` is in `dragon-ios`, `my_dragon`, `dragon2` and `DragonKit`, but not in `dragonfly`. A name that ends with a digit is not in one with more digits. Short names follow the same rule: `AI` is in `ai-tool`, not in `main`.
-- The words of a name can be written together, or with spaces, `-`, `_` or full stops between them: `Star Quest` is also `star-quest` and `StarQuest`.
+- The words of a name can be written together, or with spaces, `-`, `_`, full stops, `+`, `/`, `·` or `–` between them: `Star Quest` is also `star-quest`, `StarQuest`, `Star + Quest` and the folder `star/quest`. A name of one word is never found in pieces, and `C++` keeps its signs.
 - The marks of Markdown between two words of a name make no difference (`**Star** Quest`). A name with a mark inside a word is not found.
 - A Chinese name counts anywhere. A name in katakana is not in a longer run of katakana.
-- A name does not count where it is only a part of a longer name that is shown: `orca` in `orca-bot-dashboard`.
+- A name does not count where it is only a part of a longer name that is shown: `orca` in `orca-bot-dashboard`. `+`, `/`, `·` and `–` can also stand between two projects, so in `Star + Quest` a hidden `Star` counts, also when `Star Quest` is shown.
 - Folders above all work can be called like a project. The beginning of a path, the site and owner of an address and the owner of a repository say nothing when more than half of all links of that kind have it, in items of at least three projects. They say nothing in a description or a comment either.
 
 **The settings page** (`/settings`) has files of its own, which the other pages do not load, and is the only one that asks for `/api/settings`.

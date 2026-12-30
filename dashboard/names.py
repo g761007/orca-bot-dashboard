@@ -9,7 +9,10 @@ from urllib.parse import unquote
 
 _UNSEEN_RE = re.compile("[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]")
 _GAP = r"[\s_.\-*`~\\]"  # with the marks of Markdown, which a reader does not see
-_GAP_RE = re.compile(_GAP + "+")
+_SIGNS = "+/\u00b7\u2010\u2013"  # + / · ‐ –; _plain() makes a hyphen that keeps a line together (U+2011) a ‐
+_WIDE = _GAP[:-1] + _SIGNS + "]"
+_GAP_RE, _WIDE_RE = re.compile(_GAP + "+"), re.compile(_WIDE + "+")
+_SIGN_RE = re.compile(r"(?<=\w)[%s]+(?=\w)" % _SIGNS)  # only between two words: "C++" is one word with its signs
 # "StarQuest" and "DRAGONKit" are two words each.
 _HUMP = r"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])"
 _HUMP_RE = re.compile(_HUMP)
@@ -26,7 +29,7 @@ def _plain(text):
 
 def _key(text):
     """For a quick look whether a name can be in a text at all."""
-    return _GAP_RE.sub("", text).lower()
+    return _WIDE_RE.sub("", text).lower()
 
 
 class Name:
@@ -36,15 +39,19 @@ class Name:
         left = next((l for kind, l, _ in _EDGES if re.match(kind, name)), "")
         right = next((r for kind, _, r in _EDGES if re.search(kind + r"\Z", name)), "")
         self.key = _key(name)
-        self._pattern = left + "(?i:" + (_GAP + "*").join(map(re.escape, words)) + ")" + right
+        pieces = [p for w in words for p in _SIGN_RE.split(w)]
+        self._wide, self._sure = (left + "(?i:" + (gap + "*").join(map(re.escape, some)) + ")" + right
+                                  for gap, some in ((_WIDE, pieces), (_GAP, words)))
 
-    def spans(self, text):
-        return [m.span() for m in re.finditer(self._pattern, text)]
+    def spans(self, text, sure=False):
+        """Where the name is. sure: not where a sign stands between its words that can also stand between two
+        names, as in "Star + Quest"."""
+        return [m.span() for m in re.finditer(self._sure if sure else self._wide, text)]
 
 
 def mentions(texts, hidden, shown):
     """Whether one of the texts has a name of hidden. A name that is only a part of a longer one of shown
-    does not count. hidden and shown: lists of Name."""
+    does not count, if it is surely that longer one. hidden and shown: lists of Name."""
     text = _BETWEEN.join(_plain(t) for t in texts if t)
     if "%" in text:  # as in an address
         text += _BETWEEN + _plain(unquote(text))
@@ -52,7 +59,7 @@ def mentions(texts, hidden, shown):
     for name in hidden:
         found = name.spans(text) if name.key in key else ()
         if found and longer is None:
-            longer = [span for n in shown if n.key in key for span in n.spans(text)]
+            longer = [span for n in shown if n.key in key for span in n.spans(text, sure=True)]
         if any(not any(a <= start and end <= b and b - a > end - start for a, b in longer) for start, end in found):
             return True
     return False
@@ -100,4 +107,4 @@ def without_anywhere(folders):
     if not folders:
         return lambda text: text
     found = re.compile("|".join(re.escape(f) + ("" if f[0] in "~/" or "://" in f else r"(?=[\w.\-]+#\d)") for f in folders))
-    return lambda text: found.sub("/", text)
+    return lambda text: found.sub(_BETWEEN, text)
