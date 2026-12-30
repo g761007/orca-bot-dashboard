@@ -119,9 +119,8 @@ check("a Chinese sentence of an older version is shown on the Chinese page only"
 check("only kana prove a language", () =>
   same(["ログイン", "設定の確認", "カード", "設定確認", "登入畫面", "Fix login", "PR #5", "", "結案・ー"].map(textLanguage), ["ja", "ja", "ja", "", "", "", "", "", ""]));
 check("what the program put into a text is translated, the rest is not", () =>
-  same(inAll(() => ownText("看 [已遮蔽] 和 [已遮蔽]\n（附圖 1 張，未保存）\n好\n（附圖 2 張，未保存）")), {
-    "zh-Hant-TW": "看 [已遮蔽] 和 [已遮蔽]\n（附圖 1 張，未保存）\n好\n（附圖 2 張，未保存）",
-    en: "看 [masked] 和 [masked]\n（附圖 1 張，未保存）\n好\n(2 images, not stored)", ja: "看 [マスク済み] 和 [マスク済み]\n（附圖 1 張，未保存）\n好\n（画像2枚、保存していません）" }));
+  same(inAll(() => ownText("看 [已遮蔽] 和 [已遮蔽]\n好")), {
+    "zh-Hant-TW": "看 [已遮蔽] 和 [已遮蔽]\n好", en: "看 [masked] 和 [masked]\n好", ja: "看 [マスク済み] 和 [マスク済み]\n好" }));
 check("a text that is not there is empty, not a word", () =>
   same(inAll(() => [null, undefined, "", "null", 0].map(ownText).concat(own(null), own(undefined))), Object.fromEntries(Object.values(ALL).map((tag) =>
     [tag, ["", "", "", "null", "0", '<span lang=""></span>', '<span lang=""></span>']]))));

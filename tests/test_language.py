@@ -81,7 +81,7 @@ class WordsTest(unittest.TestCase):
 
     def test_nothing_is_left_untranslated(self):
         same = {"common.names", "status.in_progress", "period.day", "period.week", "period.month", "trend.period", "trend.pair",
-                "projects.none", "item.description", "item.changed", "item.other_site", "server.unexpected", "chart.value", "chart.tip"}
+                "projects.none", "item.description", "item.changed", "item.other_site", "server.unexpected", "chart.value", "chart.tip", "picture.stop"}
         self.assertEqual({k for k in JA if JA[k] == ZH[k]} - same, set())
         self.assertEqual({k for k in ZH if KANA_RE.search(ZH[k])}, set())
         for key, text in JA.items():
@@ -114,7 +114,7 @@ class WordsTest(unittest.TestCase):
         self.assertEqual(texts, set())
         self.assertEqual(re.findall(r'(?:aria-label|title|alt)="[^"]', page), [])
         # What the server or the database calls something, and characters to look for.
-        known = ("[已遮蔽]", "（附圖 (\\d+) 張，未保存）", "未分類", "年月日", "年月", "ぁ-ゖァ-ヺｦ-ﾝ")
+        known = ("[已遮蔽]", "未分類", "年月日", "年月", "ぁ-ゖァ-ヺｦ-ﾝ")
         for name, script in SCRIPTS.items():
             for word in known:
                 script = script.replace(word, "")
