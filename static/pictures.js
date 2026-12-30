@@ -69,7 +69,7 @@ function smallPicture(comment, n) {
   if (!image.type) { li.append(goneNode(image)); return li; }
   const button = node("button", "thumb");
   button.setAttribute("aria-label", t(image.moving ? "picture.open_moving" : "picture.open", { n: n + 1, of: comment.images.length, name: ownText(image.name) }));
-  if (image.moving) button.append(node("span", "moves", image.type.toUpperCase()));
+  if (image.moving) button.append(node("span", "moves", { png: "APNG", webp: "WebP" }[image.type] ?? "GIF"));
   button.onclick = () => showPicture(comment, n, button);
   whenInSight(button, async () => {
     const url = await commentPicture(comment.id, n);
@@ -157,9 +157,9 @@ function setUpPictures() {
   $("picturenext").onclick = () => stepPicture(1);
   $("pictureplay").onclick = () => { viewed.play = !viewed.play; drawPicture(false); };
   viewer.addEventListener("click", (e) => { if (e.target === viewer) viewer.close(); }); // backdrop
-  viewer.addEventListener("keydown", (e) => {
+  document.addEventListener("keydown", (e) => { // Tab can lead to no element at all, so not only inside
     const by = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
-    if (!by || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (!viewer.open || !by || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     e.preventDefault();
     stepPicture(by);
   });

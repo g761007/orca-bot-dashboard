@@ -844,7 +844,7 @@ async function start(tab, project = "") {
     await withPictures([[image(0, { type: "webp", moving: true })]], (r) => (r.query.get("play") ? r.fail() : r.ok(picture)));
     thumbs()[0].click(); await wait(); await soon(20); const still = large().src;
     byId("pictureplay").click(); await wait(); const got = [large().src === still, large().play, document.querySelector(".moves").textContent]; await leaveItem();
-    return same(got, [true, "播放", "WEBP"]);
+    return same(got, [true, "播放", "WebP"]);
   });
   await check("the late news that an item was closed does not stop the pictures of the next one", async () => {
     await withPictures([[image(0)]]); answerAtOnce = null; dialog.close(); openItem(1); await wait(); await idle(30);

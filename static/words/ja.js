@@ -315,7 +315,7 @@
     "item.masked": "[マスク済み]",
     "item.other_site": "（{host}）",
 
-    "picture.gone": "画像はこのパソコンに残っていません",
+    "picture.gone": "画像はこのコンピューターに残っていません",
     "picture.unread": "画像{n}枚、まだ同期されていません",
     "picture.open": "画像を拡大（{of}枚中{n}枚目）：{name}",
     "picture.open_moving": "アニメーション画像を拡大（{of}枚中{n}枚目）：{name}",
