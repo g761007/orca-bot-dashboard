@@ -86,7 +86,7 @@ An item is **Planned**, **In progress**, **Waiting**, **Needs you**, **Done** or
   <img src="docs/screenshots/en/wall.png" alt="Project board: the questions for you, the team, and one row per project with one column per status">
 </picture>
 
-- One row per project, one column per status. Projects with items that need you come first.
+- One row per project, one column per status. Projects with items that need you come first, until you put the projects into an order of your own on the settings page.
 - A waiting item shows what it waits for, and a red ⚠ after more than 24 hours.
 - Closed items show the last 7 days; you can choose 30 days or all.
 - The coloured bar under a project name divides its open items by status.
@@ -98,6 +98,18 @@ An item is **Planned**, **In progress**, **Waiting**, **Needs you**, **Done** or
 One project with a column per status. Cards that need you show the question; waiting cards show the reason; other open cards show the first sentence of the latest comment, or of the description. You can bookmark the address. The page is for reading only: cards cannot be moved, and nothing is written to Orca.
 
 Card titles on the project board and on the page of a single project leave out the project name at the start and, in closing parentheses, some working terms such as "Draft PR" or "不合併" (do not merge). Most of these terms are Chinese. The full title is in the item window. The terms are in `_WORK` in `dashboard/text.py`.
+
+### Settings, `/settings`
+
+The gear at the top right of every page. A change is saved at once, and pages that are open load again.
+
+- **Switch view:** **All** shows every project. Add views of your own, for example to show the pages to others, and switch between them with one click. The other pages never say which view is in use or that something is left out.
+- **Contents of the views:** choose which groups a view shows, whether it shows the screenshots in comments, and whether the project board also lists projects that have only recently completed items.
+- **Manage projects:** put projects into groups and hide single ones in a view. Merge two projects into one and separate them again; you see how many items each view gains or loses before you confirm. Drag a project by its handle, or use the keyboard or the menu, to change the order on the project board. Projects with open items still come first.
+
+A view of your own shows an item only when all its projects are shown. Projects that are new or have no group are left out, and so is an item whose title, links, description, definition of done or open question names a project that is left out. A comment or status note that names one is left out alone. Messages that were not delivered name no project, so such a view never lists them.
+
+All this is saved in `settings.json` beside `projects.ini`. The page never changes `projects.ini`. If you rename a project there, keep the old name as another name. Otherwise it counts as a new project.
 
 ### Bots
 
@@ -156,7 +168,8 @@ Cedar =
 - **In the browser:** the page itself stores only your choice of a language, and of light or dark while it differs from your system. Your browser's history keeps the addresses and titles of the pages, and the address of a single project holds its name. If your browser syncs its history, that goes to your other devices too.
 - **It stays on this computer:** the dashboard sends nothing over the network. It runs the local `orca` command with read commands only (`bot list`, `bot chats`, `bot item list`, `bot item show`, `orchestration inbox`), and the pages load nothing from other sites. Links to pull requests open GitHub when you click them.
 - **Who can open it:** it listens on `127.0.0.1` only, so other computers cannot reach it. Other websites that you open cannot read the pages, start a sync in the background or show the dashboard inside themselves. There is no login: while it runs, every account on this computer can open the pages, with the pictures in comments. The database can only be read by your own account (file mode 0600), but it is not encrypted.
-- **How to delete it:** stop the dashboard and delete the `data/` folder (or the file you chose with `DB`, together with the `-wal` and `-shm` files beside it). The next sync only brings back what Orca still has.
+- **Settings:** `settings.json` holds the names of your projects, groups and views. Only your own account can read it (file mode 0600), and it is not encrypted.
+- **How to delete it:** stop the dashboard and delete `settings.json` and the `data/` folder (or the file you chose with `DB`, together with the `-wal` and `-shm` files beside it). The next sync only brings back what Orca still has.
 
 `data/`, `projects.ini`, `settings.json` and `avatars/` are ignored by Git.
 
@@ -164,7 +177,8 @@ Cedar =
 
 A view of your own (saved in `settings.json`) leaves projects out of the pages. It is made for showing the pages to others and is no access control: every program and account on this computer can still read all names, and whoever sits in front of it can switch the view.
 
-- Look at the pages once yourself before you show them. Descriptions, comments and notes appear as they were written, also where they mention a project that is left out.
+- Look at the main pages once yourself before you show them. Names are found by their spelling, so a nickname, a misspelt name or a name inside a picture is not noticed. A bot that commented on an item that is shown is still named there.
+- Your browser may suggest addresses and titles of pages you opened before. Use a separate browser profile to show the pages.
 - When you move to another computer or folder, copy `settings.json` together with `projects.ini` and `data/`. Without both, everything is shown.
 - An older version of the program does not know the file and shows everything.
 
@@ -174,7 +188,7 @@ A view of your own (saved in `settings.json`) leaves projects out of the pages. 
 make test
 ```
 
-The unit tests use invented data and never call the real `orca` command. Six more test pages run in a browser: open `tests/bots.test.html`, `tests/charts.test.html`, `tests/language.test.html`, `tests/markdown.test.html`, `tests/pages.test.html` and `tests/theme.test.html`; each shows `PASS` or `FAIL` in its title. Clicking through the pages is not covered by automatic tests.
+The unit tests use invented data and never call the real `orca` command. Seven more test pages run in a browser: open `tests/bots.test.html`, `tests/charts.test.html`, `tests/language.test.html`, `tests/markdown.test.html`, `tests/pages.test.html`, `tests/settings.test.html` and `tests/theme.test.html`; each shows `PASS` or `FAIL` in its title. Clicking through the pages is not covered by automatic tests.
 
 How the pages are designed, which files hold the colours and the words, and how to add a language: [docs/DESIGN.md](docs/DESIGN.md).
 
@@ -183,6 +197,7 @@ How the pages are designed, which files hold the colours and the words, and how 
 - **The orca command was not found:** start it with `make start ORCA_BIN=/path/to/orca`.
 - **The last sync failed:** usually Orca is not running. The page keeps showing the last good data. Open Orca and reload the page, or run `make sync` to see the message.
 - **There is a problem in projects.ini:** fix the line named in the message, save and reload.
+- **The data cannot be read right now:** often `settings.json` is damaged or missing, or in a view of your own `projects.ini` has a mistake. The settings page says which and lets you repair it. Until then nothing is shown.
 - **… could not be loaded:** the dashboard is not running, or it was updated but not restarted. Restart it and reload.
 - **Project not found:** the project was renamed or removed in `projects.ini`. Open it again from the project board.
 - **A bot does not show my picture:** the file name must be exactly the bot's name, with the same capital letters, and the file a real PNG, JPEG or WebP of at most 2 MB. Reload the page after adding it.
