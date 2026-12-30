@@ -548,6 +548,14 @@ class RecognisedTest(Site):
         doc["projects"][1]["into"] = "p1"  # merged on the settings page as well, so there is no doubt
         self.assertEqual(self.shown("Fern = fern-app, Moss, moss-app\n", doc)[0], list(SHOWN))
 
+    def test_a_source_that_is_an_alias_as_well_and_comes_first_in_the_file(self):
+        """Merged on the settings page, and then written into projects.ini, too."""
+        doc = chosen()
+        doc["projects"][0]["into"] = "p2"  # Fern, which comes first, into Moss
+        self.assertEqual(self.shown("Moss = moss-app, Fern, fern-app\n", doc), (list(SHOWN), {"Moss"}))
+        rows = {p["id"]: p for p in self.json("/api/settings")["settings"]["projects"]}
+        self.assertEqual([(rows[i]["name"], rows[i]["now"]) for i in ("p1", "p2")], [("Fern", False), ("Moss", True)])
+
     def test_an_alias_that_becomes_a_project(self):
         self.assertEqual(self.shown("Fern =\nMoss =\n")[0], [2, 12])  # the others have pull requests there
 

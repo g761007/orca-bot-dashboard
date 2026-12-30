@@ -176,7 +176,7 @@ A view shows some projects and hides all others. All shows everything and is alw
 **How a project is recognised.** It has an id in the file, together with every name and alias it had. When `projects.ini` and the file disagree:
 
 - A project is the one in the file when that one's last name is still among its names and aliases. So give the old name as an alias when you change a name. A new name without the old one is a new project.
-- A project that has names of two projects in the file is in doubt, and hidden, until you put it into a group. Exception: the two are merged on the settings page.
+- A project that has names of two projects in the file is in doubt, and hidden, until you put it into a group. Exception: the two are merged on the settings page. Then it is the one that stays, whichever comes first in the file.
 - An alias that you move to another project puts that project in doubt for the same reason.
 - A name that is no longer in `projects.ini` still counts in titles, so a hidden project does not come back through items that name it beside another one.
 - Merging on the settings page comes after the aliases. The merged project takes the group, the place and the name of the one it is in; its own are kept for when it is separated. That a project was hidden by itself does not go along: merged into one that is shown, it is shown. The other pages know only the project it is in: they list no name of a merged project and answer to it as to one that does not exist. The titles of items stay as they were written.

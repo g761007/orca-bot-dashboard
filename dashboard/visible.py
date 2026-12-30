@@ -37,7 +37,8 @@ def recognise(name, project_map, records):
         return None
     names = project_map.aliases(name)
     found = [r for r in records.values() if names.intersection(r["names"])]
-    own = next((r for r in found if r["name"].lower() in names), None)
+    # one that was merged into another is named by that one, wherever it stands in the settings
+    own = next((r for r in sorted(found, key=lambda r: r["into"] is not None) if r["name"].lower() in names), None)
     return own if own and len({r["into"] or r["id"] for r in found}) == 1 else None
 
 
