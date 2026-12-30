@@ -28,9 +28,18 @@ def _chunk(tag, data):
 
 IDAT = zlib.compress(b"\0\xff\0\0")
 PNG = b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", b"\0\0\0\1\0\0\0\1\x08\2\0\0\0") + _chunk(b"IDAT", IDAT) + _chunk(b"IEND", b"")
-APNG = PNG[:33] + _chunk(b"acTL", b"\0\0\0\2\0\0\0\0") + _chunk(b"fcTL", b"FIRST" + b"\0" * 21) + \
-    _chunk(b"IDAT", IDAT) + _chunk(b"fcTL", b"SECOND" + b"\0" * 20) + _chunk(b"fdAT", b"\0\0\0\2" + IDAT) + _chunk(b"IEND", b"")
-JPEG = b"\xff\xd8\xff\xe0" + b"\0" * 40
+_FCTL = b"\0\0\0%c" + b"\0\0\0\1" * 2 + b"\0" * 14
+APNG = PNG[:33] + _chunk(b"acTL", b"\0\0\0\2\0\0\0\0") + _chunk(b"fcTL", _FCTL % 0) + \
+    _chunk(b"IDAT", IDAT) + _chunk(b"fcTL", _FCTL % 1) + _chunk(b"fdAT", b"\0\0\0\2" + IDAT) + _chunk(b"IEND", b"")
+
+
+def _jpeg(*sizes, between=b""):
+    return b"\xff\xd8\xff\xe0\0\x10JFIF" + b"\0" * 10 + between + b"".join(
+        b"\xff\xc2\0\x0b\x08" + height.to_bytes(2, "big") + width.to_bytes(2, "big") + b"\1\1\x11\0" for width, height in sizes) + \
+        b"\xff\xda\0\x08\1\1\0\0\x3f\0" + b"\0" * 9
+
+
+JPEG = _jpeg((1, 1))
 
 
 def _gif(frames, own_colours=False):
@@ -395,6 +404,84 @@ class FirstFrameTest(Case):
         self.assertNotIn(b"acTL", self.load(APNG[:-30]))
 
 
+class SizeTest(Case):
+    """Small files that would take gigabytes to show, wherever in the file the size stands."""
+    BIG = (12000, 12000)  # neither side is too long
+
+    def shown(self, content, play=False):
+        return pictures.load(json.loads(pictures.parse([self.put("x", content)]))[0], play) is not None
+
+    def png(self, size, frame=None, again=b""):
+        big = lambda *numbers: b"".join(n.to_bytes(4, "big") for n in numbers)
+        moving = _chunk(b"acTL", big(1, 0)) + _chunk(b"fcTL", big(0, *frame, 0, 0) + b"\0" * 6) if frame else b""
+        return PNG[:8] + _chunk(b"IHDR", big(*size) + b"\1\0\0\0\0") + again + moving + PNG[33:]
+
+    def gif(self, size, *frames):
+        two = lambda n: n.to_bytes(2, "little")
+        return b"GIF89a" + two(size[0]) + two(size[1]) + b"\0\0\0" + b"".join(
+            b"\x2c" + b"".join(map(two, frame)) + b"\0\2\2\x44\1\0" for frame in frames) + b";" + b"\0" * 9
+
+    def vp8l(self, size):
+        return b"VP8L\x0d\0\0\0\x2f" + (size[0] - 1 | size[1] - 1 << 14).to_bytes(4, "little") + VP8L[13:]
+
+    def vp8(self, size):
+        return b"VP8 \x14\0\0\0\x10\0\0\x9d\1\x2a" + b"".join(n.to_bytes(2, "little") for n in size) + b"\0" * 10
+
+    def webp(self, size, inner, frame=None):
+        three = lambda n: n.to_bytes(3, "little")
+        head = b"VP8X\x0a\0\0\0" + (b"\2" if frame else b"\0") + b"\0\0\0" + three(size[0] - 1) + three(size[1] - 1)
+        if frame:
+            inner = b"ANMF" + (16 + len(inner)).to_bytes(4, "little") + b"\0" * 6 + three(frame[0] - 1) + three(frame[1] - 1) + b"\0" * 4 + inner
+        return _webp(head, inner)
+
+    def test_the_limits_leave_room_for_real_pictures(self):
+        for size in ((6212, 2546), (1506, 10498), (6400, 6250), (2000, 20000)):
+            self.assertTrue(self.shown(self.png(size)), size)
+            self.assertTrue(self.shown(_jpeg(size)), size)
+            self.assertTrue(self.shown(self.gif(size, (0, 0, *size))), size)
+        for size in ((6401, 6250), (1, 20001), (20001, 1), (65535, 65535)):
+            self.assertFalse(self.shown(self.png(size)), size)
+            self.assertFalse(self.shown(_jpeg(size)), size)
+            self.assertFalse(self.shown(self.gif(size, (0, 0, *size))), size)
+        self.assertFalse(self.shown(self.png((2 ** 31, 2 ** 31))))
+        for size, good in (((6400, 6250), True), ((6401, 6250), False), ((16383, 16383), False)):
+            for content in (_webp(self.vp8(size)), _webp(self.vp8l(size)), self.webp(size, self.vp8l(size)), self.webp(size, self.vp8(size))):
+                self.assertEqual(self.shown(content), good, (size, content[12:20]))
+
+    def test_a_size_that_is_not_the_one_at_the_top_counts_too(self):
+        small = (10, 10)
+        for name, content, moves in (
+                ("a second head of a PNG", self.png(small, again=self.png(self.BIG)[8:33]), False),
+                ("a frame of a PNG", self.png(small, frame=self.BIG), True),
+                ("the first frame of a GIF", self.gif(small, (0, 0, *self.BIG)), False),
+                ("the place of a frame of a GIF", self.gif(small, (11990, 11990, 10, 10)), False),
+                ("a later frame of a GIF", self.gif(small, (0, 0, 10, 10), (0, 0, *self.BIG)), True),
+                ("the picture in a WebP", self.webp(small, self.vp8l(self.BIG)), False),
+                ("the picture in a WebP, the other kind", self.webp(small, self.vp8(self.BIG)), False),
+                ("a frame of a WebP", self.webp(small, self.vp8l(small), self.BIG), False),
+                ("the picture in a frame of a WebP", self.webp(small, self.vp8l(self.BIG), small), False),
+                ("a second size in a JPEG", _jpeg(small, self.BIG), False),
+                ("a size behind bytes that a browser skips", _jpeg(self.BIG, between=b"\0"), False),
+                ("the same behind bytes that say nothing", _jpeg(self.BIG, between=b"\xff\xff\xff"), False)):
+            with self.subTest(name=name):
+                self.assertFalse(self.shown(content, play=True))
+                self.assertEqual(self.shown(content), moves)  # the first frame alone can be fine
+        for content in (_jpeg(small), _jpeg(small, between=b"\xff\xff\xff"), self.gif(small, (0, 0, 10, 10), (0, 0, 10, 10)), self.png(small, frame=small),
+                        self.webp(small, self.vp8l(small), small), _webp(self.vp8(small))):
+            self.assertTrue(self.shown(content) and self.shown(content, play=True), content[:20])
+
+    def test_a_file_without_a_size_is_no_picture(self):
+        for content in (_jpeg(), JPEG[:22].ljust(40, b"\0"), _webp(b"EXIF\x20\0\0\0" + b"\0" * 32), PNG[:8] + _chunk(b"tEXt", b"x" * 30)):
+            self.assertFalse(self.shown(content), content[:24])
+
+    def test_nothing_in_a_broken_file_goes_wrong(self):
+        for content in (PNG, APNG, JPEG, _jpeg((9, 9), (9, 9)), _gif(3, True), WEBP, MOVING_WEBP, self.webp((9, 9), self.vp8((9, 9)), (9, 9))):
+            for at in range(len(content)):
+                for changed in (content[:at], content[:at] + b"\xff" + content[at + 1:], content[:at] + b"\0" + content[at + 1:]):
+                    self.shown(changed)
+                    self.shown(changed, play=True)
+
+
 class ServedTest(Case):
     def setUp(self):
         super().setUp()
@@ -551,6 +638,12 @@ class ServedTest(Case):
             conn.execute("""UPDATE events SET images='[{"name": "\\ud800.png", "file": 5}, {}]' WHERE event_id='e101'""")
         self.assertEqual([i["name"] for i in self.shown()], ["?.png", None])
         self.assertEqual(self.request("/api/view")[0], 200)
+
+    def test_a_small_file_with_a_huge_picture(self):
+        huge = PNG[:16] + (16000).to_bytes(4, "big") * 2 + PNG[24:]
+        self.sync(self.cli([self.put("a.png", huge), self.put("b.png", PNG)]))
+        self.refused("huge")
+        self.assertEqual(self.picture(1)[0], 200)
 
     def test_size_limit(self):
         self.assertGreater(pictures.MAX_BYTES, 7.2 * 1024 * 1024)  # the largest one seen so far
