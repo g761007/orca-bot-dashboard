@@ -166,7 +166,8 @@ class PageNamesTest(unittest.TestCase):
     def test_the_documents_use_the_names_of_the_pages(self):
         for tag, name in self.READMES.items():
             headings = re.findall(r"^### (.+?)[,，、] ?`/(\w+)", document(name), re.M)
-            self.assertEqual([h for h in headings if h[1]], [(self.ALL[tag], "board"), (self.ONE[tag], "project")], name)
+            settings = LANGUAGES[tag]["words"]["page.settings"]
+            self.assertEqual([h for h in headings if h[1]], [(self.ALL[tag], "board"), (self.ONE[tag], "project"), (settings, "settings")], name)
         for names in (self.ALL, self.ONE):
             self.assertIn("| %s | %s | %s |" % (names["en"], names["zh-Hant-TW"], names["ja"]), document("docs/DESIGN.md"))
 
