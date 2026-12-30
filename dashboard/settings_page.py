@@ -26,6 +26,7 @@ class Page:
         records = {p["id"]: p for p in state.doc["projects"]}
         self.rows = {p["id"]: dict(p, now=False, unsure=False) for p in state.doc["projects"]}  # {id: record}
         self.items = [] if self.ini_error else store.load_all(conn)["items"]
+        self._links = {} if self.ini_error else store.load_links(conn)
         listed = []
         in_items = [n for it in self.items for n in self._map.classify(it.get("title"), it.get("pr_refs"))]
         for name in dict.fromkeys(self._map.names + in_items):
@@ -59,7 +60,7 @@ class Page:
         views, own = {}, {}
         for view in [settings.ALL] + [v["id"] for v in doc["views"]]:
             shown = visible.ShownProjects(self._map, dict(doc, active=view))
-            views[view] = len(shown.shown_items(self.items)) if shown.chosen else len(self.items)
+            views[view] = len(shown.shown_items(self.items, self._links)) if shown.chosen else len(self.items)
             if not shown.chosen:
                 for it in self.items:
                     for ident in shown.ids(it):

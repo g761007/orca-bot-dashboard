@@ -80,7 +80,9 @@ class ProjectMap:
         return list(dict.fromkeys(self._project.get(r.lower()) or mask_text(r) for r in repos))
 
     def _find(self, text):
-        return list(dict.fromkeys(self._project[m.group().lower()] for m in self._names_re.finditer(text)))
+        found = (m.group() for m in self._names_re.finditer(text))
+        # re.I also takes "ſ" for "s", which lower() does not
+        return list(dict.fromkeys(filter(None, (self._project.get(n.lower()) or self._project.get(n.casefold()) for n in found))))
 
     def classify(self, title, pr_refs=()):
         """Projects of an item, in the order they appear. Never empty.

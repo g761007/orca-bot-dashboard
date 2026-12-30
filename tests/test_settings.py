@@ -3,11 +3,10 @@ import json
 import os
 import socket
 import threading
+from unittest import mock
 
 from dashboard import settings
-from tests.test_visible import INI, MARK, SHOWN, Site, chosen
-
-ALL_ITEMS = 15
+from tests.test_visible import ALL_ITEMS, INI, MARK, SHOWN, Site, chosen
 
 
 class SaveSite(Site):
@@ -98,7 +97,7 @@ class SaveTest(SaveSite):
         status, answer = self.send({"base": got["base"], "settings": got["send"], "try": True})
         self.assertEqual((status, answer["after"]["views"]), (200, {"all": ALL_ITEMS, "v1": len(SHOWN)}))
         self.assertEqual(answer["before"]["views"], {"all": ALL_ITEMS})
-        self.assertEqual(answer["after"]["projects"][ids["Fern"]], 5)  # 1, 2, 9, 12 and 13
+        self.assertEqual(answer["after"]["projects"][ids["Fern"]], 11)  # 1, 2, 9, 12, 13 and 16 to 21
         self.assertFalse(os.path.exists(self.settings.path))
 
     def test_a_damaged_file_is_replaced_only_on_purpose(self):
@@ -120,8 +119,17 @@ class SaveTest(SaveSite):
         self.assertEqual(self.json("/api/wall")["closed"], "30")
         self.assertEqual(send("all"), (200, {}))
         self.assertEqual((self.json("/api/wall")["closed"], self.file()["all"]["closed"]), ("all", "7"))
-        self.assertEqual(send("5")[0], 400)
+        self.assertEqual(send("5"), (404, {"error": {"code": "not_found"}}))
         self.assertEqual(self.json("/api/wall?closed=7")["closed"], "7")
+
+
+    def test_remembering_the_range_never_speaks_of_settings(self):
+        """The project board asks for it, and nobody should learn there that there are any."""
+        self.save(self.group_two)
+        self.assertEqual(self.send({"closed": "7"}, "/api/closed", "POST", Origin="http://other"), (403, {"error": {"code": "other_site"}}))
+        self.assertEqual(self.send(b"{", "/api/closed", "POST"), (404, {"error": {"code": "not_found"}}))
+        with mock.patch.object(settings.os, "replace", side_effect=OSError(28, "No space left on device")):
+            self.assertEqual(self.send({"closed": "7"}, "/api/closed", "POST"), (503, {"error": {"code": "data_not_read"}}))
 
 
 class DecideTest(SaveSite):

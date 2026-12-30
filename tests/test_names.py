@@ -1,0 +1,91 @@
+"""A text that names a project that is not shown. All names are invented."""
+import time
+import unittest
+
+from dashboard import pictures
+from dashboard.names import Name, common_folders, mentions, without
+from dashboard.projects import ProjectMap
+
+
+def found(text, hidden, *shown):
+    return mentions([text], [Name(hidden)], [Name(n) for n in shown])
+
+
+class MentionTest(unittest.TestCase):
+    def test_ways_to_write_a_name(self):
+        for text in ("Dragon", "the DRAGON app", "Dragon's", "for Dragon.", "dragon-ios", "my_dragon", "dragon2", "DragonKit", "myDragon", "DRAGONKit",
+                     "Ｄｒａｇｏｎ", "Dra\u200bgon", "https://x.org/?q=dragon", "https://x.org/%64ragon", "修正Dragon的登入", "~/work/dragon/a.py"):
+            self.assertTrue(found(text, "Dragon"), text)
+        for text in ("dragonfly", "snapdragon", "Drag on", "", None):
+            self.assertFalse(found(text, "Dragon"), text)
+
+    def test_names_of_several_words(self):
+        for name in ("Star Quest", "star-quest", "star_quest", "StarQuest"):
+            for text in ("Star Quest", "star-quest-poc", "STAR_QUEST", "StarQuest", "star.quest", "star%20quest"):
+                self.assertTrue(found(text, name), (text, name))
+            self.assertFalse(found("a star on a quest", name))
+
+    def test_short_names_digits_and_signs(self):
+        self.assertTrue(found("fix ai-tool", "AI"))
+        self.assertFalse(found("the main thing said", "AI"))
+        self.assertTrue(found("v app2", "app2"))
+        self.assertFalse(found("v app23", "app2"))
+        self.assertTrue(found("a C++ library", "C++"))
+        self.assertTrue(found("a -- b", "--"))
+
+    def test_chinese_and_japanese(self):
+        self.assertTrue(found("修好霧港工坊的登入", "霧港工坊"))
+        self.assertTrue(found("ﾒﾓ を直す", "メモ"))
+        self.assertFalse(found("メモリを減らす", "メモ"))
+
+    def test_a_part_of_a_longer_name_that_is_shown(self):
+        self.assertFalse(found("fern-bot-page: a", "fern", "fern-bot-page"))
+        self.assertFalse(found("Fern Bot Page: a", "bot", "fern-bot-page"))
+        self.assertTrue(found("fern-bot-page: as in Fern", "fern", "fern-bot-page"))
+        self.assertTrue(found("fern bot store", "bot store", "fern bot"))  # they only overlap
+        self.assertTrue(found("fern-bot: a", "fern bot", "fern-bot"))      # the same length is a doubt
+
+    def test_no_name_goes_across_two_texts(self):
+        self.assertFalse(mentions(["a star", "quest b"], [Name("Star Quest")], []))
+
+
+class FolderTest(unittest.TestCase):
+    """The folder above all work can be called like a project."""
+
+    LINKS = {n: ["~/work/dragon/fern/a%d.py" % n, "https://github.com/acme/fern/issues/%d" % n, "acme/fern#%d" % n] for n in range(1, 7)}
+    PROJECTS = {1: ["Fern"], 2: ["Moss"], 3: ["Oak"], 4: ["Fern"], 5: ["Fern"], 6: ["Fern"]}
+
+    def test_what_all_have_in_common_names_nobody(self):
+        folders = common_folders(self.LINKS, self.PROJECTS)
+        self.assertEqual([without(folders, t) for t in self.LINKS[1]], ["a1.py", "issues/1".join(("fern/", "")), "fern#1"])
+
+    def test_a_folder_of_few_projects_or_few_items_still_does(self):
+        self.assertEqual(common_folders(self.LINKS, dict.fromkeys(self.LINKS, ["Fern", "Moss"])), [])
+        links = {**self.LINKS, **{n: ["~/other/%d/x" % n, "https://x.org/%d/" % n, "o%d/x#1" % n] for n in range(7, 14)}}
+        self.assertNotIn("~/work/", common_folders(links, self.PROJECTS))
+
+
+class TimeTest(unittest.TestCase):
+    """Time grows with the length, not with its square. Only the time of this thread counts, so a busy computer does not matter."""
+
+    def test_leaving_pictures_out(self):
+        folder = "/agent-session-attachments/"
+        for text in ("/" * 100000 + folder, "/a" * 50000 + folder, "![" * 50000, "![a](" * 20000, folder * 4000, "~/Library/Application " * 5000 + folder):
+            start = time.thread_time()
+            pictures.none_in(text)
+            self.assertLess(time.thread_time() - start, 3, text[:20])
+
+    def test_looking_for_names(self):
+        hidden = [Name("Dragon %d" % n) for n in range(300)]
+        start = time.thread_time()
+        mentions(["dragon " * 15000], hidden, [])
+        self.assertLess(time.thread_time() - start, 3)
+
+
+class OddLetterTest(unittest.TestCase):
+    def test_a_letter_that_only_looks_like_another_in_a_search(self):
+        self.assertEqual(ProjectMap({"Moss": []}).classify("mo\u017fs: a"), ["Moss"])  # it was an error before
+
+
+if __name__ == "__main__":
+    unittest.main()

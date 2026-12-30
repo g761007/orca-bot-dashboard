@@ -130,19 +130,29 @@ A view shows some projects and hides all others. All shows everything and is alw
 
 **Filtered first.** `dashboard/visible.py` is the only way from the database to a page: it merges the projects, then filters the items, and only the rest is counted and drawn. Every address with data is in a table in `dashboard/server.py`, and `tests/test_visible.py` asks all of them for what is hidden; an address that the test does not know makes it fail.
 
-- An item is there only when every project it belongs to is recognised, in a chosen group and not hidden by itself. Items without a project, new projects and items that also belong to a hidden project are not there. The same goes for an item with a pull request in the repository of a hidden project.
+- An item is there only when every project it belongs to is recognised, in a chosen group and not hidden by itself. Items without a project, new projects and items that also belong to a hidden project are not there. The same goes for an item with a pull request or a GitHub address in a repository of a hidden project, or of one that nobody named.
+- An item is also hidden when its whole title, or the label or address of any of its links, names a project that is not shown: by its name, an alias, an earlier name that the settings still know, or its repository. This decides only whether the item is seen; the project it is counted for stays the same, and All is not affected. See "Names in texts" below.
 - What is hidden answers exactly like what does not exist.
 - A bot is listed only when it has an item that is shown, and has a state only while its worker is busy with one. Undelivered messages name no project, so a view of your own has none. An error of Orca loses the number of the item and the name of the bot.
 - An item that is hidden is no gap in a chart. An item that Orca removed before it was stored still is.
 - The texts of an item that is shown stay as they are, also where they speak of a hidden project.
-- Without pictures, an item has no pictures, no number of them, no names and no places of files, and `/api/picture` answers as if there were none.
+- Without pictures, neither a title nor the reason of a wait keeps the place or the name of one. An item has no pictures, no number of them, no names and no places of files, and `/api/picture` answers as if there were none.
 - The two signs of news of `/api/look` are mixed with a random value as soon as there are settings, so they tell nothing.
 - When the settings change while an answer is made, it is made again.
 - An open page keeps nothing of what may be hidden now. It empties itself at once and loads again, so an answer that is still on its way is never drawn. The settings page tells the other tabs of the same browser (`BroadcastChannel`, without any content). Any other page learns it from `X-Page-State`, a header of every answer with data that is there only with settings and is mixed like the signs of news: within 10 seconds on the project board and a minute elsewhere, while the page is seen. A page that the browser brings back loads again, too.
 - The name in the address of a single project is no title before the server knows the project. With settings, the address of a project that is not there becomes that of the project board.
 - The page sends a range of closed items only after the reader chose one. Until then the one of the view counts.
 
-**The file** is `settings.json` beside `projects.ini`, readable only for its owner and not in Git. `projects.ini` stays yours; the page never writes it. A change is written to a new file that then replaces the old one. The page sends back the state it started from (`base`, made of both files), and when one of them is another one by then, nothing is saved.
+**Names in texts** (`dashboard/names.py`). In doubt a name counts, because what is missed here is seen by others:
+
+- Upper and lower case, full-width letters and invisible characters make no difference. An address counts as it is and with its `%20` and the like written out.
+- A name in Latin letters has to be a word of its own. `-`, `_`, a full stop, a digit and a new capital letter end a word: `Dragon` is in `dragon-ios`, `my_dragon`, `dragon2` and `DragonKit`, but not in `dragonfly`. A name that ends with a digit is not in one with more digits. Short names follow the same rule: `AI` is in `ai-tool`, not in `main`.
+- The words of a name can be written together, or with spaces, `-`, `_` or full stops between them: `Star Quest` is also `star-quest` and `StarQuest`.
+- A Chinese name counts anywhere. A name in katakana is not in a longer run of katakana.
+- A name does not count where it is only a part of a longer name that is shown: `orca` in `orca-bot-dashboard`.
+- Folders above all work can be called like a project. The beginning of a path, the site and owner of an address and the owner of a repository say nothing when more than half of all links of that kind have it, in items of at least three projects.
+
+**The file** is `settings.json` beside `projects.ini`, readable only for its owner and not in Git. `projects.ini` stays yours; the page never writes it. A change is written to a new file (`settings.json.writing-…`) that then replaces the old one; what a killed program left of such files goes with the next change. The page sends back the state it started from (`base`, made of both files), and when one of them is another one by then, nothing is saved.
 
 **In doubt nothing is shown.** When the file cannot be read, is not valid or names a view that does not exist, the pages say only that the data cannot be read; the settings page says why. The database remembers that there was a file (`settings_saved`, one row without any name), so a file that is gone counts as unreadable as well, not as All. Only when there never was one, everything is shown. An older version of the program does not know the file and shows everything.
 
@@ -152,7 +162,7 @@ A view shows some projects and hides all others. All shows everything and is alw
 - A project that has names of two projects in the file is in doubt, and hidden, until you put it into a group. Exception: the two are merged on the settings page.
 - An alias that you move to another project puts that project in doubt for the same reason.
 - A name that is no longer in `projects.ini` still counts in titles, so a hidden project does not come back through items that name it beside another one.
-- Merging on the settings page comes after the aliases. The merged project takes the group, the place and the name of the one it is in; its own are kept for when it is separated.
+- Merging on the settings page comes after the aliases. The merged project takes the group, the place and the name of the one it is in; its own are kept for when it is separated. That a project was hidden by itself does not go along: merged into one that is shown, it is shown.
 - Saving something else decides nothing about a project in doubt.
 
 ## Faces

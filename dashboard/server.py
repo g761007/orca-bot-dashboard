@@ -19,6 +19,7 @@ STATIC_DIR = os.path.realpath(os.path.join(os.path.dirname(os.path.dirname(os.pa
 SYNC_INTERVAL_S = 15 * 60
 BODY_WAIT_S = 10  # for the rest of a request that began
 CHANGE_FAILS = {"settings_changed": 409, "settings_request": 403, "settings_not_written": 500}  # any other: 400
+CLOSED_FAILS = {"settings_request": (403, "other_site"), "settings_invalid": (404, "not_found"), "settings_syntax": (404, "not_found")}
 SECURITY_HEADERS = (
     ("X-Content-Type-Options", "nosniff"),
     ("X-Frame-Options", "DENY"),
@@ -276,12 +277,16 @@ def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH, now_live=Non
                 return settings_page.save(owner_settings, lambda: store.connect_readonly(db_path), sent) or self._settings_data()
             self._change(change)
 
-        def _closed(self, query):  # the project board remembers its range; the answer says nothing
-            def change(sent):
+        def _closed(self, query):  # the project board remembers its range; no answer speaks of settings
+            try:
+                sent = self._read_json()
                 settings_page.remember_closed(owner_settings, lambda: store.connect_readonly(db_path),
                                               sent.get("closed") if type(sent) is dict else None)
-                return {}
-            self._change(change)
+            except (settings.SettingsError, OSError) as e:
+                if isinstance(e, ConnectionError):
+                    raise
+                return self._fail(*CLOSED_FAILS.get(getattr(e, "code", None), (503, "data_not_read")))
+            self._send(200, {})
 
         # Every address that answers with data. tests/test_visible.py asks all of them for what is hidden,
         # and fails when one is new here.

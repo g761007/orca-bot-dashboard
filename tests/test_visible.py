@@ -2,6 +2,7 @@
 import http.client
 import json
 import os
+import re
 import sqlite3
 import tempfile
 import threading
@@ -23,7 +24,8 @@ Moss = moss-app
 %(m)sproject = %(m)salias, %(m)srepo
 %(m)smerged = %(m)ssource
 """ % {"m": MARK}
-SHOWN, HIDDEN = (1, 2, 3, 4, 12), (5, 6, 7, 8, 9, 10, 11, 13, 14, 15)
+SHOWN, HIDDEN = (1, 2, 3, 4, 12), (5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17, 18, 19, 20, 21)
+ALL_ITEMS = len(SHOWN + HIDDEN)
 
 # Every address that answers with data, and what to ask it for. A new one in server.py has to be added here:
 # test_every_address_is_asked fails until then.
@@ -31,8 +33,8 @@ ASKED = {
     "/api/view": ["", "?period=day", "?period=week&trend=weeks8", "?trend=months6"],
     "/api/wall": ["", "?closed=all", "?closed=30", "?bot=Nova", "?bot=" + MARK.lower()],
     "/api/board": ["", "?name=Fern&closed=all", "?name=Moss&closed=all", "?name=" + quote("未分類"), "?name=nothing"],
-    "/api/item/": ["%d" % n for n in range(1, 20)],
-    "/api/picture": ["?item=%d&comment=c%d&n=0" % (n, n) for n in range(1, 16)],
+    "/api/item/": ["%d" % n for n in range(1, 25)],
+    "/api/picture": ["?item=%d&comment=c%d&n=0" % (n, n) for n in range(1, 22)],
     "/api/avatar": ["?name=Nova", "?name=Atlas"],
     "/api/status": [""],
     "/api/look": [""],
@@ -64,11 +66,13 @@ def items(now):
     """{bot: items}, {number: events}: each status, once in a project that is shown and once hidden."""
     by_bot, events = {}, {}
 
-    def add(n, bot, title, status, repo=None, text="plain words"):
+    def add(n, bot, title, status, repo=None, text="plain words", link=None):
         closed = now - HOUR if status in ("done", "canceled") else None
         links = [dispatch_link("d%d" % n)]
         if repo:
             links.append({"kind": "pr", "ref": "o/%s#%d" % (repo, n), "pr": {"title": text, "state": "open"}})
+        if link:
+            links.append(link)
         by_bot.setdefault(bot, []).append(raw_item(n, bot, title, status, now - 90 * HOUR, now - n * 60000, closed, links,
                                                    "z%d" % n, description=text, done_means=text))
         evs = [raw_event("m%d" % n, "made", now - 90 * HOUR, {"status": "planned"}),
@@ -83,7 +87,7 @@ def items(now):
     add(1, "Nova", "Fern：one", "needs_you", "fern-app")
     add(2, "Nova", "Fern and Moss: two", "waiting")
     add(3, "Atlas", "three", "in_progress", "moss-app")
-    add(4, "Atlas", "Moss: four", "done", "somewhere")  # a repository that is no project
+    add(4, "Atlas", "Moss: four", "done", "moss-app")
     add(5, MARK + "bot", MARK + "project：five", "needs_you", MARK + "repo", x)
     add(6, MARK + "bot", MARK + "alias: six " + x, "waiting", None, x)
     add(7, MARK + "bot", "seven " + x, "in_progress", MARK + "repo", x)
@@ -95,6 +99,12 @@ def items(now):
     add(13, "Nova", "Fern: thirteen " + x, "planned", MARK + "repo", x)        # the pull request is in a hidden one
     add(14, "Nova", "Moss: fourteen " + x, "planned", MARK + "new", x)         # and in a new one
     add(15, MARK + "bot", MARK + "merged: fifteen", "canceled", None, x)
+    add(16, "Nova", "Fern: sixteen, as in %sproject" % MARK, "in_progress")    # the title goes on about a hidden one
+    add(17, "Nova", "Fern: seventeen", "planned", None, link={"kind": "url", "ref": "https://github.com/o/%srepo/issues/5" % MARK})
+    add(18, "Nova", "Fern: eighteen", "waiting", None, link=dict(dispatch_link("d99"), title="Ask %sproject for the login" % MARK))
+    add(19, "Nova", "Fern: nineteen", "done", None, link={"kind": "file", "ref": "/Users/x/work/%salias/notes.md" % MARK})
+    add(20, "Nova", "Fern: twenty", "planned", "unlisted")                     # nobody said whose repository this is
+    add(21, "Nova", "Fern: twenty-one", "planned", None, link={"kind": "url", "ref": "https://github.com/o/unlisted/issues/1"})
     return by_bot, events
 
 
@@ -279,6 +289,21 @@ class HiddenTest(Site):
             comment = next(e for e in self.json("/api/item/1")["events"] if e["id"] == "c1")
             self.assertEqual(comment["text"], want, (doc["active"], pictures_))
 
+    def test_no_note_tells_the_place_or_the_name_of_a_picture(self):
+        """What an item waits for stands on the cards of the overview and of both boards."""
+        conn = sqlite3.connect(self.db)
+        with conn:
+            conn.execute("UPDATE events SET text=? WHERE event_id='z2'", ("for ~/Library/Application Support/orca/agent-session-attachments/c/a shot.png",))
+        conn.close()
+        doc = chosen()
+        for view, pictures_, want in ((doc["views"][0], True, "for a shot.png"), (doc["views"][0], False, "for "), (doc["all"], False, "for ")):
+            view["pictures"], doc["active"] = pictures_, view.get("id", "all")
+            self.settings.write(doc)
+            answers = [self.ask(p)[2].decode() for p in ("/api/view", "/api/wall", "/api/board?name=Fern", "/api/item/2")]
+            for answer in answers:
+                self.assertEqual(set(re.findall("agent-session|a shot|shot.png", answer)), {"a shot"} if pictures_ else set())
+            self.assertIn('"note": "%s"' % want, answers[1])
+
     def test_no_word_of_a_picture_is_left(self):
         content = {"description": "a ![shot](x.png) b", "done_means": None, "links": [{"label": "![s][1]", "url": None}], "events": [
             {"text": "see ~/Library/Application Support/orca/agent-session-attachments/s/shot.png now\n（附圖 2 張，未保存）", "images": None},
@@ -316,9 +341,9 @@ class UnsureTest(Site):
         self.assertEqual(len(self.json("/api/view")["items"]), len(SHOWN))
 
     def test_a_file_that_is_gone(self):
-        self.assertEqual(len(self.json("/api/view")["items"]), 15)  # there never was one
+        self.assertEqual(len(self.json("/api/view")["items"]), ALL_ITEMS)  # there never was one
         self.settings.write(settings.defaults())
-        self.assertEqual(len(self.json("/api/view")["items"]), 15)
+        self.assertEqual(len(self.json("/api/view")["items"]), ALL_ITEMS)
         os.unlink(self.settings.path)
         self.assert_nothing("gone")
         self.handler = server.make_handler(self.db, self.logged.append, self.ini, self.live)  # and after a restart
@@ -360,7 +385,7 @@ class UnsureTest(Site):
             return real(data, *args)
         with mock.patch.object(server.metrics, "build_view", slow):
             self.assertNotIn(MARK, self.ask("/api/view")[2].decode())
-        self.assertEqual(calls, [15, len(SHOWN)])
+        self.assertEqual(calls, [ALL_ITEMS, len(SHOWN)])
 
     def test_the_state_of_a_page_changes_with_what_may_be_shown_and_says_nothing(self):
         def states():
@@ -425,13 +450,13 @@ class RecognisedTest(Site):
         self.assertEqual(self.shown("Fern = fern-app, Moss, moss-app\n", doc)[0], list(SHOWN))
 
     def test_an_alias_that_becomes_a_project(self):
-        self.assertEqual(self.shown("Fern =\nMoss =\n")[0], [2, 4, 12])  # items 1 and 3 have pull requests there
+        self.assertEqual(self.shown("Fern =\nMoss =\n")[0], [2, 12])  # the others have pull requests there
 
     def test_a_merged_project_goes_with_the_one_it_is_in(self):
         doc = chosen()
         doc["projects"][2]["into"] = "p1"
         numbers, names = self.shown(INI.partition("\n")[2], doc)
-        self.assertEqual((numbers, names), ([1, 2, 3, 4, 5, 6, 7, 9, 12, 13], {"Fern", "Moss"}))
+        self.assertEqual((numbers, names), ([1, 2, 3, 4, 5, 6, 7, 9, 12, 13, 16, 17, 18, 19], {"Fern", "Moss"}))
         doc = chosen()
         doc["projects"][0]["into"] = "p3"
         self.assertEqual(self.shown(INI.partition("\n")[2], doc)[0], [3, 4])
@@ -440,17 +465,17 @@ class RecognisedTest(Site):
         doc = chosen(active="all")
         doc["projects"][1]["into"] = "p1"
         numbers, names = self.shown(INI.partition("\n")[2], doc)
-        self.assertEqual(len(numbers), 15)
+        self.assertEqual(len(numbers), ALL_ITEMS)
         self.assertNotIn("Moss", names)
         board = self.json("/api/board?name=Fern&closed=all")
-        self.assertEqual({r["number"] for c in board["columns"].values() for r in c["items"]}, {1, 2, 3, 4, 9, 12, 13, 14})
+        self.assertEqual({r["number"] for c in board["columns"].values() for r in c["items"]}, {1, 2, 3, 4, 9, 12, 13, 14, *range(16, 22)})
 
     def test_a_masked_name_is_never_recognised(self):
         doc = chosen()
         doc["projects"].append(project("p9", "[已遮蔽]", group="g1"))
         project_map = visible.ShownProjects(server.projects.ProjectMap({}), doc)
         with mock.patch.object(server.projects, "mask_text", lambda t: "[已遮蔽]"):
-            self.assertEqual(project_map.shown_items([{"number": 1, "title": "x", "pr_refs": ["o/r#1"]}]), [])
+            self.assertEqual(project_map.shown_items([{"number": 1, "title": "x", "pr_refs": ["o/r#1"]}], {}), [])
 
 
 class WriteTest(Site):
@@ -479,17 +504,28 @@ class WriteTest(Site):
             self.assertEqual(len(self.json("/api/view")["items"]), len(SHOWN))
         self.assertEqual([n for n in os.listdir(self.folder) if n.startswith("settings")], ["settings.json"])
 
+    def test_what_a_killed_program_left_goes_with_the_next_save(self):
+        other = os.path.join(self.folder, "other")
+        for name in ("settings.json.writing-abc", "settings.json.backup", "settings.json.20261230", "other"):
+            self.put(os.path.join(self.folder, name), b"keep")
+        os.symlink(other, os.path.join(self.folder, "settings.json.writing-link"))
+        self.settings.write(chosen())
+        self.assertEqual(sorted(n for n in os.listdir(self.folder) if n.startswith("settings")),
+                         ["settings.json", "settings.json.20261230", "settings.json.backup", "settings.json.writing-link"])
+        with open(other, "rb") as f:
+            self.assertEqual(f.read(), b"keep")
+
     def test_a_first_save_that_fails_is_as_if_there_was_none(self):
         with mock.patch.object(settings.os, "replace", side_effect=OSError(28, "No space left on device")):
             self.assertRaises(settings.SettingsError, self.settings.write, chosen())
-        self.assertEqual(len(self.json("/api/view")["items"]), 15)
+        self.assertEqual(len(self.json("/api/view")["items"]), ALL_ITEMS)
 
     def test_an_older_version_can_go_on(self):
         """It knows neither the file nor the table."""
         self.settings.write(chosen())
         conn = sqlite3.connect(self.db)
         self.addCleanup(conn.close)
-        self.assertEqual(conn.execute("SELECT COUNT(*) FROM items").fetchone()[0], 15)
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM items").fetchone()[0], ALL_ITEMS)
 
 
 if __name__ == "__main__":

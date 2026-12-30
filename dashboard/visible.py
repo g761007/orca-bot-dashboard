@@ -8,9 +8,10 @@ import hmac
 import itertools
 import json
 import os
+import re
 
-from . import messages, metrics, pictures, projects, store
-from .privacy import MASKED
+from . import messages, metrics, names, pictures, projects, store
+from .privacy import MASKED, mask_title
 from .settings import ALL
 
 # Trouble with Orca that says nothing about an item, a bot or a project.
@@ -38,6 +39,12 @@ def recognise(name, project_map, records):
     found = [r for r in records.values() if names.intersection(r["names"])]
     own = next((r for r in found if r["name"].lower() in names), None)
     return own if own and len({r["into"] or r["id"] for r in found}) == 1 else None
+
+
+def repository(address):
+    """The repository of an address on GitHub, as "owner/name#0" like that of a pull request, or None."""
+    m = re.match(r"https?://(?:www\.)?github\.com/([\w.\-]+)/([\w.\-]+)", address or "", re.I)
+    return m and "%s/%s#0" % (m.group(1), re.sub(r"\.git\Z", "", m.group(2)))
 
 
 class ShownProjects:
@@ -80,24 +87,25 @@ class ShownProjects:
         records = [self._look_up(n)[1] for n in self._map.classify(item.get("title"), item.get("pr_refs"))]
         return {r["id"] for r in records if r}
 
-    def shown_items(self, items):
-        """The items that may be seen: all their projects are shown, and no pull request is in the
-        repository of a project that is not.
+    def shown_items(self, items, links):
+        """The items that may be seen: all their projects are shown, every pull request and address is in the
+        repository of a project that is shown, and neither the title nor a link names another project.
 
-        A name that only the settings still know counts as a project, too. Otherwise a hidden project that
-        is taken out of projects.ini would leave its items to the other project that their title names.
+        links: {number: [label or address]}. A name that only the settings still know counts, too.
         """
-        old = {n: [] for r in self._records.values() for n in r["names"] if not self._map.owner(n)}
-        with_old = projects.ProjectMap({**self._map.as_dict(), **old})
-        found = {it["number"]: self._map.classify(it.get("title"), it.get("pr_refs"))
-                 + [n for n in with_old.classify(it.get("title"), it.get("pr_refs")) if n in old] for it in items}
-        known = {n.lower() for names in found.values() for n in names}
-        known.update(n for r in self._records.values() for n in r["names"])
+        found = {it["number"]: self._map.classify(it.get("title"), it.get("pr_refs")) for it in items}
+        known = {n: self._is_shown(p) for p in self._map.names for n in self._map.aliases(p)}
+        for n in itertools.chain(*(r["names"] for r in self._records.values()), *found.values()):
+            if n != projects.UNCATEGORIZED:
+                known.setdefault(n.lower(), self._is_shown(n))
+        shown, hidden = ([names.Name(n) for n, yes in known.items() if yes is wanted] for wanted in (True, False))
+        folders = names.common_folders(links, found)
 
         def may_be_seen(it):
-            repos = [r for r in self._map.of_repos(it.get("pr_refs"))
-                     if self._map.owner(r) or r.lower() in known or MASKED in r]
-            return all(self._is_shown(n) for n in found[it["number"]] + repos)
+            places = links.get(it["number"], [])
+            repos = self._map.of_repos([*(it.get("pr_refs") or ()), *filter(None, map(repository, places))])
+            return all(self._is_shown(n) for n in found[it["number"]] + repos) and not names.mentions(
+                [mask_title(it.get("title")), *(names.without(folders, p) for p in places)], hidden, shown)
 
         return [it for it in items if may_be_seen(it)]
 
@@ -150,15 +158,20 @@ class Seen:
             data = store.load_all(self._conn)
             if self.chosen:
                 data["gone"] = metrics.missing_items(data["items"])
-                data["items"] = self.project_map.shown_items(data["items"])
+                data["items"] = self.project_map.shown_items(data["items"], store.load_links(self._conn))
                 numbers, bots = {it["number"] for it in data["items"]}, {it.get("bot") for it in data["items"]}
                 data["events"] = {n: e for n, e in data["events"].items() if n in numbers}
                 data["bots"] = [b for b in data["bots"] if b in bots]
                 data["bots_now"] = [b for b in data["bots_now"] if b in bots]
                 data["messages"] = []  # nothing says which project a message is about
                 data["syncs"] = [dict(s, error=_plain_error(s["error"])) for s in data["syncs"]]
+            # a path becomes a name, and without pictures nothing
+            clean = pictures.names_only if self.view["pictures"] else pictures.none_in
             for e in itertools.chain(*data["events"].values()):
-                e["note"] = pictures.names_only(e["note"])
+                e["note"] = clean(e["note"])
+            if not self.view["pictures"]:
+                for it in data["items"]:
+                    it["title"] = clean(it["title"])
             self._data = data
         return self._data
 

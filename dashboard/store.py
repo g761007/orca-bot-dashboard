@@ -363,6 +363,15 @@ def load_all(conn):
     return {"bots": bots, "bots_now": bots_now, "items": items, "events": events, "messages": messages, "syncs": syncs}
 
 
+def load_links(conn):
+    """{number: [label or address of a link]}, which only decide what may be shown."""
+    out = {}
+    for r in conn.execute("SELECT number, links FROM items WHERE links IS NOT NULL"):
+        out[r["number"]] = [link[k] for link in json.loads(r["links"]) for k in ("label", "url")
+                            if link.get(k) and link[k] != link.get("kind")]  # "dispatch" stands for no label
+    return out
+
+
 def is_bot(conn, name):
     return bool(conn.execute("SELECT EXISTS(SELECT 1 FROM bots WHERE name=?) OR EXISTS(SELECT 1 FROM items WHERE bot=?)",
                              (name, name)).fetchone()[0])

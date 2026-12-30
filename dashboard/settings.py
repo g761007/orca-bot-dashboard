@@ -27,6 +27,7 @@ MAX_NAME, MAX_GROUPS, MAX_VIEWS, MAX_PROJECTS = 40, 50, 20, 2000
 CLOSED = ("7", "30", "all")  # as wall.CLOSED_RANGES
 ALL = "all"  # the view that hides nothing; it is always there
 _ID = re.compile("[a-z0-9]{1,24}")
+_WRITING = FILE + ".writing-"  # the new file until it is whole
 _SWITCHES = {"pictures": bool, "recent": bool, "closed": str}
 
 
@@ -239,13 +240,20 @@ class Settings:
         finally:
             os.close(fd)
 
+    def _tidy_up(self):
+        """Remove what a program left that was killed while it wrote. Nobody else writes now: this has the lock."""
+        for entry in os.scandir(self._folder):
+            if entry.name.startswith(_WRITING) and entry.is_file(follow_symlinks=False):
+                os.unlink(entry.path)
+
     def write(self, doc):
         """Replace the whole file, or leave the old one as it is. Only inside only_writer()."""
         data = json.dumps(check(doc), ensure_ascii=False, indent=1).encode() + b"\n"
         _need(len(data) <= MAX_BYTES, "size")
         first, temp = not self._marked, None
         try:
-            fd, temp = tempfile.mkstemp(prefix=FILE + ".", dir=self._folder)  # only the owner may read it
+            self._tidy_up()
+            fd, temp = tempfile.mkstemp(prefix=_WRITING, dir=self._folder)  # only the owner may read it
             with open(fd, "wb") as f:
                 f.write(data)
                 f.flush()

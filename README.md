@@ -158,7 +158,15 @@ Cedar =
 - **Who can open it:** it listens on `127.0.0.1` only, so other computers cannot reach it. Other websites that you open cannot read the pages, start a sync in the background or show the dashboard inside themselves. There is no login: while it runs, every account on this computer can open the pages, with the pictures in comments. The database can only be read by your own account (file mode 0600), but it is not encrypted.
 - **How to delete it:** stop the dashboard and delete the `data/` folder (or the file you chose with `DB`, together with the `-wal` and `-shm` files beside it). The next sync only brings back what Orca still has.
 
-`data/`, `projects.ini` and `avatars/` are ignored by Git.
+`data/`, `projects.ini`, `settings.json` and `avatars/` are ignored by Git.
+
+### Showing it to others
+
+A view of your own (saved in `settings.json`) leaves projects out of the pages. It is made for showing the pages to others and is no access control: every program and account on this computer can still read all names, and whoever sits in front of it can switch the view.
+
+- Look at the pages once yourself before you show them. Descriptions, comments and notes appear as they were written, also where they mention a project that is left out.
+- When you move to another computer or folder, copy `settings.json` together with `projects.ini` and `data/`. Without both, everything is shown.
+- An older version of the program does not know the file and shows everything.
 
 ## Tests
 
