@@ -25,8 +25,7 @@ function showPane() {
   for (const a of $("tabs").querySelectorAll("a")) {
     if (a.dataset.tab === (state.tab === "board" ? "wall" : state.tab)) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
   }
-  showTitle({ overview: t("page.overview"), wall: t("page.wall"), board: projectName(state.boardProject) || t("page.project") }[state.tab]);
-  document.title = `orca-bot-dashboard · ${$("pagetitle").textContent}`;
+  showTitle({ overview: t("page.overview"), wall: t("page.wall"), board: boardTitle() }[state.tab]);
 }
 
 // The title of a board is the name of a project, so it is not in the language of the page.
@@ -34,6 +33,7 @@ function showTitle(title) {
   $("pagetitle").textContent = title;
   if (state.tab === "board" && title === state.boardProject && title !== NO_PROJECT) $("pagetitle").lang = textLanguage(title);
   else $("pagetitle").removeAttribute("lang");
+  document.title = `orca-bot-dashboard · ${title}`;
 }
 
 // Shows what the address says, after a click on a data-nav link or back/forward.
@@ -51,11 +51,15 @@ async function route() {
   await loadView();
 }
 
+// Until the reader chooses a range, the server says which one it is.
+const wallQuery = ({ closed, ...others }) => new URLSearchParams({ ...others, ...(closed ? { closed } : {}) });
+const closedRange = () => state.wallClosed ?? state.board?.closed ?? state.wall?.closed ?? "7";
+
 let wallRequests = 0;
 async function fetchWall() {
   const mine = ++wallRequests, { wallClosed: closed, wallBot: bot } = state;
   let wall;
-  try { wall = await getJson(`/api/wall?${new URLSearchParams({ closed, bot })}`); } catch (e) { wall = { failed: true }; }
+  try { wall = await getJson(`/api/wall?${wallQuery({ closed, bot })}`); } catch (e) { wall = { failed: true }; }
   // Ignore a late answer or failure, also one to the same question.
   if (mine === wallRequests && closed === state.wallClosed && bot === state.wallBot) state.wall = wall;
 }
@@ -104,7 +108,7 @@ function wallLane(lane, now) {
     return `<div class="wcell${cell.count ? "" : " empty"}" role="group" aria-label="${tHtml("wall.cell", { name: projectName(lane.name), status: statusName(col), n: cell.count })}"><div class="wlabel">${pill(col)}<span class="into" data-into="${col}"></span></div>${body}</div>`;
   }).join("");
   return `<section class="wgrid" aria-label="${esc(projectName(lane.name))}"><div class="wname">${foldButton("fold", lane.name, open)}` +
-    `<h2>${projectLink(lane.name, `project|${lane.name}`)}</h2><small>${tHtml("wall.open", { n: lane.open })}${laneQuestions(lane.questions)}</small>${mixBar(counts)}</div>${cells}</section>`;
+    `<h2>${projectLink(lane.name, `project|${lane.name}`)}</h2>${lane.open ? `<small>${tHtml("wall.open", { n: lane.open })}${laneQuestions(lane.questions)}</small>${mixBar(counts)}` : ""}</div>${cells}</section>`;
 }
 
 function wallTile(p, days, now) {
@@ -126,7 +130,7 @@ const closedDays = (closed) => (closed === "all" ? 0 : Number(closed)); // 0: no
 
 function renderWallFilters() {
   fillSelect("wbot", [["", t("filter.all_bots")], ...(state.view?.bots || []).map((b) => [b, b])], state.wallBot);
-  $("wclosed").value = state.wallClosed;
+  $("wclosed").value = closedRange();
 }
 
 function renderWall() {
@@ -177,6 +181,9 @@ const toggleIn = (set, key) => { if (!set.delete(key)) set.add(key); };
 
 async function setWallFilter(changes) {
   Object.assign(state, changes);
+  if (changes.wallClosed) { // the server may remember it; nothing here depends on that
+    fetch("/api/closed", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ closed: changes.wallClosed }) }).catch(() => {});
+  }
   if (state.tab === "board") { await fetchBoard(); renderBoard(); } else { await fetchWall(); renderWall(); }
   if (document.activeElement === document.body) $("wclosed").focus({ preventScroll: true }); // the clicked button is gone
 }
@@ -196,7 +203,7 @@ document.addEventListener("click", (e) => {
   if (!el) return;
   const { wall: action, key } = el.dataset;
   if (action === "all") return setWallFilter({ wallClosed: "all" });
-  if (action === "clear") return setWallFilter({ wallClosed: "7", wallBot: "" });
+  if (action === "clear") return setWallFilter({ wallClosed: null, wallBot: "" });
   if (action === "team") foldTeam();
   else toggleIn({ fold: wallUi.folded, more: wallUi.expanded, idle: wallUi.idle }[action], key);
   if (state.tab === "board") renderBoard(); else renderWall();

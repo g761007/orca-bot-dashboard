@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>orca-bot-dashboard</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/tokens.css">
+<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/settings.css">
+<!-- The words of the interface, one file per language. No language stands in this page itself. -->
+<script src="/static/words/zh-Hant-TW.js"></script>
+<script src="/static/words/en.js"></script>
+<script src="/static/words/ja.js"></script>
+<script src="/static/language.js"></script>
+<script src="/static/theme.js"></script>
+</head>
+<body>
+<header>
+  <a class="brand" href="/"><svg viewBox="0 0 30 30" aria-hidden="true"><path d="M4 22V14M14 22V5M24 22V10" stroke="currentColor" stroke-width="7" stroke-linecap="round"/></svg>orca-bot-dashboard</a>
+  <nav id="tabs" data-t-label="page.tabs"><a href="/" data-t="page.overview_tab"></a><a href="/board" data-t="page.wall"></a></nav>
+  <small id="syncline" class="push"></small>
+  <div class="switches">
+    <button id="language" class="round" aria-haspopup="menu" aria-expanded="false" aria-controls="languages"></button>
+    <div id="languages" role="menu" hidden></div>
+    <a class="round" href="/settings" aria-current="page" data-t-tip="page.settings"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8l1.1 2.9 2.3 1 2.9-1.3 1.7 2.9-2 2.4v2.6l2 2.4-1.7 2.9-2.9-1.3-2.3 1-1.1 2.9-1.1-2.9-2.3-1-2.9 1.3L4 15.7l2-2.4v-2.6L4 8.3l1.7-2.9 2.9 1.3 2.3-1z"/></svg></a>
+    <button id="theme" class="round"></button>
+  </div>
+</header>
+<noscript>
+  <p lang="en">This page needs JavaScript. Turn it on in your browser and reload.</p>
+  <p lang="ja">このページには JavaScript が必要です。ブラウザで有効にして再読み込みしてください。</p>
+  <p lang="zh-Hant-TW">這個頁面需要 JavaScript。請在瀏覽器裡開啟後重新整理。</p>
+</noscript>
+<main>
+  <div class="title">
+    <h1 id="pagetitle" tabindex="-1" data-t="page.settings"></h1>
+    <span id="saved" role="status"></span>
+  </div>
+  <nav data-t-label="page.settings"><a href="/settings" aria-current="page" data-t="settings.tab"></a></nav>
+  <div id="banner"></div>
+  <section id="switch" class="card"></section>
+  <section id="view" class="card"></section>
+  <section id="projects" class="card"></section>
+  <p id="said" class="spoken" role="status"></p>
+</main>
+<dialog id="ask" aria-labelledby="asktitle"></dialog>
+<script src="/static/settings.js"></script>
+</body>
+</html>

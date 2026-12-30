@@ -80,6 +80,9 @@ CREATE TABLE IF NOT EXISTS syncs (
   events_added INTEGER,
   messages_seen INTEGER
 );
+CREATE TABLE IF NOT EXISTS settings_saved (
+  saved INTEGER NOT NULL        -- a row: there was a settings.json, so without one something is wrong
+);
 """
 
 # Columns added after v1; existing databases get them via ALTER TABLE.
@@ -351,13 +354,22 @@ def load_all(conn):
         "CASE WHEN kind='status' AND to_status='waiting' THEN text END AS note "
         "FROM events ORDER BY item_number, at, event_id"
     ):
-        events.setdefault(r["item_number"], []).append(dict(r, note=pictures.names_only(r["note"])))
+        events.setdefault(r["item_number"], []).append(dict(r))
     messages = [dict(r) for r in conn.execute("SELECT * FROM messages")]
     # The last good sync can be older than the last 50 when Orca was closed for a while.
     syncs = [dict(r) for r in conn.execute(
         "SELECT * FROM syncs WHERE id > (SELECT MAX(id) FROM syncs) - 50 "
         "OR id = (SELECT MAX(id) FROM syncs WHERE ok=1) ORDER BY id DESC")]
     return {"bots": bots, "bots_now": bots_now, "items": items, "events": events, "messages": messages, "syncs": syncs}
+
+
+def load_links(conn):
+    """{number: [label or address of a link]}, which only decide what may be shown."""
+    out = {}
+    for r in conn.execute("SELECT number, links FROM items WHERE links IS NOT NULL"):
+        out[r["number"]] = [link[k] for link in json.loads(r["links"]) for k in ("label", "url")
+                            if link.get(k) and link[k] != link.get("kind")]  # "dispatch" stands for no label
+    return out
 
 
 def is_bot(conn, name):
@@ -368,8 +380,8 @@ def is_bot(conn, name):
 def load_item_content(conn, number):
     """Stored content of one item for the detail view, or None if unknown.
 
-    The images are for pictures.py: they name files, which no page may see. The texts of the events are as
-    the pages show them, which is not quite as they are stored: see pictures.names_only.
+    The images are for pictures.py: they name files, which no page may see. The texts are as they are stored;
+    visible.Seen makes of them what the pages may show.
     """
     r = conn.execute(
         "SELECT number, description, done_means, links, content_synced FROM items WHERE number=?",
@@ -379,7 +391,7 @@ def load_item_content(conn, number):
         return None
     d = dict(r)
     d["links"] = json.loads(d["links"]) if d["links"] else None
-    d["events"] = [dict(e, text=pictures.names_only(e["text"]), images=pictures.stored(e["images"])) for e in conn.execute(
+    d["events"] = [dict(e, images=pictures.stored(e["images"])) for e in conn.execute(
         "SELECT event_id AS id, kind, actor_kind, at, author, from_status, to_status, text, images FROM events "
         "WHERE item_number=? ORDER BY at, event_id", (number,),
     )]

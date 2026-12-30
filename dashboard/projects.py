@@ -59,8 +59,30 @@ class ProjectMap:
         """Project names in file order."""
         return list(dict.fromkeys(self._project.values()))
 
+    def as_dict(self):
+        """As it was given to __init__, in lower case; the name itself is among its aliases."""
+        out = {}
+        for alias, name in self._project.items():
+            out.setdefault(name, []).append(alias)
+        return out
+
+    def aliases(self, name):
+        """The name and its aliases in lower case; a project that is not in the file has only its name."""
+        return set(self.as_dict().get(name, [name.lower()]))
+
+    def owner(self, name):
+        """The project in the file that has this name or alias, or None."""
+        return self._project.get(name.lower())
+
+    def of_repos(self, pr_refs):
+        """The projects of the repositories of these pull requests."""
+        repos = [parts[1] for parts in map(pr_ref_parts, pr_refs or []) if parts]
+        return list(dict.fromkeys(self._project.get(r.lower()) or mask_text(r) for r in repos))
+
     def _find(self, text):
-        return list(dict.fromkeys(self._project[m.group().lower()] for m in self._names_re.finditer(text)))
+        found = (m.group() for m in self._names_re.finditer(text))
+        # re.I also takes "ſ" for "s", which lower() does not
+        return list(dict.fromkeys(filter(None, (self._project.get(n.lower()) or self._project.get(n.casefold()) for n in found))))
 
     def classify(self, title, pr_refs=()):
         """Projects of an item, in the order they appear. Never empty.
@@ -70,10 +92,7 @@ class ProjectMap:
         title = mask_title(title)
         prefix = _PREFIX_RE.match(title)
         found = (prefix and self._find(prefix.group(1))) or self._find(title)
-        if not found:
-            repos = [parts[1] for parts in map(pr_ref_parts, pr_refs or []) if parts]
-            found = list(dict.fromkeys(self._project.get(r.lower()) or mask_text(r) for r in repos))
-        return found or [UNCATEGORIZED]
+        return found or self.of_repos(pr_refs) or [UNCATEGORIZED]
 
     def short_title(self, title, project):
         """Title for a card: without a leading part that only repeats project names

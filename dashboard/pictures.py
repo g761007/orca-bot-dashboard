@@ -28,8 +28,14 @@ _LINE_RE = re.compile(r"\n?（附圖 (\d{1,4}) 張，未保存）\Z")
 # A whole path in that folder, as a bot writes it into a text, up to the name of the file. The folder of a chat
 # holds no space and no full stop, so the match cannot run on into the text behind the name.
 _CHAT = r"[\w\-\[\]]+/"
-_PATH_RE = re.compile(r"(?:file://)?(?:~|/Users/[^/\s]+|%s)/%s/(?:%s)*(?!%s)(?=[^\s/`'\"*)>,;:，。、；：）」])" % (
-    re.escape(HOME), "/".join(FOLDER).replace(" ", r"(?:\\? |%20)"), _CHAT, _CHAT))
+_PLACE = r"(?:file://)?(?:~|/Users/[^/\s]+|%s)/%s/(?:%s)*" % (re.escape(HOME), "/".join(FOLDER).replace(" ", r"(?:\\? |%20)"), _CHAT)
+_PATH_RE = re.compile(_PLACE + r"(?!%s)(?=[^\s/`'\"*)>,;:，。、；：）」])" % _CHAT)
+
+# The same with the name, which can have spaces when it ends like a picture, and also when only a part of the
+# path is there. Every part has a limit, so the time to look grows with the length of the text and not faster.
+_FILE_RE = re.compile(r"(?:%s|[^\s\"'`<>()\[\]]{0,400}?%s/(?:%s)*)" % (_PLACE, FOLDER[-1], _CHAT) +
+                      r"(?:(?=\S)[^\n\"'`<>]{0,200}?\.(?i:png|jpe?g|gif|webp|heic|svg|pdf|mov|mp4)\b|[^\s\"'`<>()]*)")
+_MARKDOWN_RE = re.compile(r"!\[[^\]\n]{0,500}\](?:\([^)\n]{0,1000}\)|\[[^\]\n]{0,500}\])?")
 
 
 # --- what the sync stores -----------------------------------------------------
@@ -314,6 +320,22 @@ def for_page(content):
             e["text"] = text
         e["images"] = [describe(image) for image in stored or ()]
         e["images_unread"] = count if stored is None else 0  # until the next sync has asked Orca for them
+    return content
+
+
+def none_in(text):
+    """A text without any picture, also without its name."""
+    text = _MARKDOWN_RE.sub("", text) if text and "![" in text else text
+    return _FILE_RE.sub("", text) if text and FOLDER[-1] in text else text
+
+
+def leave_out(content):
+    """The same content as if no comment ever had a picture: no names, no number, no place of a file."""
+    for e in content["events"]:
+        e["images"], e["text"] = [], none_in(count_line(e["text"])[0] if e["text"] else e["text"])
+    content["description"], content["done_means"] = none_in(content["description"]), none_in(content["done_means"])
+    for link in content["links"] or []:
+        link.update({k: none_in(v) for k, v in link.items() if isinstance(v, str)})
     return content
 
 

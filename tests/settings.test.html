@@ -1,0 +1,723 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>settings page tests</title>
+<link rel="icon" href="data:,">
+<style>#stage button, #stage select { min-height: 10px } .projects li { height: 40px }</style>
+</head>
+<body>
+<!-- Dependency-free tests for the settings page. The real script runs against an invented server whose
+     answers come when a test says so. Open this file in a browser (file:// is fine); the result is shown
+     on the page and in document.title. -->
+<pre id="out"></pre>
+<div id="stage">
+  <small id="syncline"></small><button id="language"></button><div id="languages" hidden></div><button id="theme"></button>
+  <h1 id="pagetitle" tabindex="-1"></h1><span id="saved"></span><div id="banner"></div>
+  <section id="switch"></section><section id="view"></section><section id="projects"></section><p id="said"></p>
+  <dialog id="ask"></dialog>
+</div>
+<script>
+"use strict";
+const requests = [], posted = [];
+window.fetch = (url, options = {}) => new Promise((resolve, reject) => {
+  requests.push({
+    url: String(url), method: options.method ?? "GET", sent: options.body && JSON.parse(options.body), done: false,
+    ok(body, status = 200) { this.done = true; resolve(new Response(JSON.stringify(body), { status })); },
+    fail() { this.done = true; reject(new TypeError("no connection")); },
+  });
+});
+window.BroadcastChannel = class { constructor(name) { this.name = name; window.channel = this; } postMessage(m) { posted.push(m); } };
+Object.defineProperty(window, "localStorage", { value: { getItem: () => null, setItem() {}, removeItem() {} } });
+Object.defineProperty(navigator, "languages", { value: ["en"] });
+const failures = [];
+window.addEventListener("unhandledrejection", (e) => { failures.push(`unhandled: ${e.reason}`); e.preventDefault(); });
+window.addEventListener("error", (e) => failures.push(`error: ${e.message}`));
+</script>
+<script src="../static/words/zh-Hant-TW.js"></script>
+<script src="../static/words/en.js"></script>
+<script src="../static/words/ja.js"></script>
+<script src="../static/language.js"></script>
+<script src="../static/theme.js"></script>
+<script src="../static/settings.js"></script>
+<script>
+"use strict";
+const project = (id, name, group = null, more = {}) => ({ id, name, group, into: null, now: true, unsure: false, ...more });
+const aView = (more = {}) => ({ id: "v1", name: "Work", groups: ["g1"], hidden: ["p2"], pictures: false, recent: true, closed: "30", ...more });
+const settings = (more = {}) => ({
+  active: "v1", all: { pictures: true, recent: false, closed: "7" }, views: [aView()],
+  groups: [{ id: "g1", name: "Garden" }, { id: "g2", name: "Home" }],
+  projects: [project("p1", "Fern", "g1"), project("p2", "Moss", "g1"), project("p3", "Oak", "g2"), project("p4", "Pine"), project("p9", "Gone", "g1", { now: false })],
+  order: [], ...more,
+});
+let base = 0;
+const answer = (doc = settings(), more = {}) => ({ base: `b${++base}`, problem: null, project_error: null, left_out: { all: 0, v1: 3 }, items: { p1: 12, p2: 8, p3: 1 }, synced_at: 0, zone: "UTC", settings: doc, ...more });
+
+const results = [];
+const wait = () => new Promise((done) => { const c = new MessageChannel(); let n = 0; c.port1.onmessage = () => (++n < 20 ? c.port2.postMessage(0) : done()); c.port2.postMessage(0); });
+const same = (got, want) => (JSON.stringify(got) === JSON.stringify(want) ? "" : `${JSON.stringify(got)}, not ${JSON.stringify(want)}`);
+const next = () => requests.find((r) => !r.done);
+const key = (fk) => [...document.querySelectorAll("[data-fk]")].find((el) => el.dataset.fk === fk);
+const press = (fk) => { const el = key(fk); if (!el) throw new Error(`no ${fk}`); el.focus(); el.click(); };
+const choose = (fk, value) => { const el = key(fk); el.focus(); el.value = value; el.dispatchEvent(new Event("change", { bubbles: true })); };
+const text = (id) => $(id).textContent.replace(/\s+/g, " ").trim();
+const listed = () => [...document.querySelectorAll("#list [data-project]")].map((li) => li.dataset.project);
+const checked = () => document.querySelector("[role=radio][aria-checked=true]").dataset.id;
+// What the server would send back for what was sent.
+function stored(sent) {
+  const known = Object.fromEntries(state.doc.projects.map((p) => [p.id, p]));
+  return { ...sent.settings, projects: sent.settings.projects.map((p) => ({ ...known[p.id], ...p })) };
+}
+async function accept() { const r = next(); r.ok(answer(stored(r.sent))); await wait(); return r.sent; }
+// A page that was just opened, with these settings, and both sections open unless closed is set.
+async function fresh(doc, more, { closed = false } = {}) {
+  closeDialog();
+  await wait();
+  for (const r of requests) r.done = true;
+  requests.length = posted.length = 0;
+  Object.assign(state, { doc: null, view: null, busy: false, saved: true, failed: null, query: "", filter: "", open: { view: !closed, projects: !closed } });
+  state.picked.clear();
+  state.unfolded.clear();
+  load();
+  next().ok(answer(doc, more));
+  await wait();
+}
+async function check(name, fn) {
+  let bad;
+  failures.length = 0;
+  try { bad = await fn(); } catch (e) { bad = `THROW ${e.stack || e}`; }
+  await wait();
+  results.push({ name, bad: [bad, ...failures].filter(Boolean).join("; ") });
+}
+
+(async () => {
+  await check("a closed section holds no name and no number", async () => {
+    await fresh(undefined, undefined, { closed: true });
+    return same([text("view"), text("projects")], ["Contents of the viewsShow", "Manage projectsShow"]) || (/Fern|Garden|new project/.test($("stage").innerHTML) ? "a name" : "");
+  });
+
+  await check("the arrows move the focus and switch nothing", async () => {
+    await fresh();
+    key("switch|v1").focus();
+    const seen = [];
+    for (const k of ["ArrowRight", "ArrowDown", "ArrowLeft", "Home", "End"]) {
+      document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+      seen.push(document.activeElement.dataset.id);
+    }
+    const tab = [...document.querySelectorAll("[role=radio]")].filter((el) => el.tabIndex === 0).length;
+    return same([seen, checked(), next() ?? null, tab], [["all", "v1", "all", "all", "v1"], "v1", null, 1]) ||
+      same([$("switch").querySelector("[role=toolbar] [role=radiogroup]") !== null, document.activeElement.getAttribute("role")], [true, "radio"]);
+  });
+
+  await check("a switch is shown when it is stored, closes everything and tells the other pages nothing but that", async () => {
+    await fresh();
+    press("switch|all");
+    const during = [checked(), text("saved"), key("switch|all").getAttribute("aria-disabled")];
+    key("switch|v1").click(); // is ignored
+    const sent = await accept();
+    return same(during, ["v1", "Saving…", "true"]) || same([checked(), text("saved"), state.open, posted, requests.length], ["all", "✓ Saved", { view: false, projects: false }, ["changed"], 2]) ||
+      same([sent.settings.active, document.activeElement.dataset.fk], ["all", "switch|all"]);
+  });
+
+  await check("a switch that fails stays where the server is, can be tried again or given up", async () => {
+    await fresh();
+    press("switch|all");
+    next().ok({ error: { code: "settings_not_written", reason: "No space" } }, 500);
+    await wait();
+    const after = [checked(), text("saved"), posted.length, /as before.*No space/.test(text("banner"))];
+    press("again|");
+    await accept();
+    const again = [checked(), text("banner")];
+    press("switch|v1");
+    next().ok({ error: { code: "settings_not_written", reason: "x" } }, 500);
+    await wait();
+    press("discard|");
+    return same(after, ["v1", "", 1, true]) || same(again, ["all", ""]) || same([checked(), text("banner"), text("saved"), next() ?? null], ["all", "", "✓ Saved", null]);
+  });
+
+  await check("without an answer it looks what the server has", async () => {
+    await fresh();
+    press("switch|all");
+    let sent = next().sent;
+    next().fail();
+    await wait();
+    next().ok(answer(stored(sent))); // it was stored after all
+    await wait();
+    const came = [checked(), text("banner"), posted.length];
+    press("switch|v1");
+    next().fail();
+    await wait();
+    next().fail();
+    await wait();
+    return same(came, ["all", "", 1]) || same([checked(), posted.length, /does not answer/.test(text("banner")), !!key("again|")], ["all", 2, true, true]);
+  });
+
+  await check("settings that changed meanwhile are read again and never overwritten", async () => {
+    await fresh();
+    press("switch|all");
+    next().ok({ error: { code: "settings_changed" } }, 409);
+    await wait();
+    const read = next();
+    read.ok(answer(settings({ views: [aView({ name: "Other" })] })));
+    await wait();
+    return same([read.method, checked(), text("switch"), key("again|") ?? null, requests.filter((r) => r.method === "PUT").length], ["GET", "v1", "Switch viewAll✓ Other", null, 1]) ||
+      (/make the change again/.test(text("banner")) ? "" : text("banner"));
+  });
+
+  await check("every project goes back, also one that is not listed", async () => {
+    await fresh();
+    const seen = listed();
+    press("toggle|pictures");
+    const sent = await accept();
+    return same(seen, ["p1", "p2", "p3", "p4"]) || same(sent.settings.projects.map((p) => p.id), ["p1", "p2", "p3", "p4", "p9"]) ||
+      same([Object.keys(sent).sort(), Object.keys(sent.settings.projects[0]), sent.settings.views[0].pictures, sent.settings.all.pictures], [["base", "settings"], ["id", "group", "into"], true, true]);
+  });
+
+  await check("a new view shows nothing, hides pictures and is not used at once", async () => {
+    await fresh();
+    press("addview|");
+    const input = () => $("ask").querySelector("input"), submit = () => $("ask").querySelector("form").requestSubmit();
+    const wrong = [];
+    for (const name of ["", " \u200b ", "work", "ALL", "x".repeat(41)]) {
+      input().value = name;
+      submit();
+      await wait();
+      wrong.push($("askproblem").textContent);
+    }
+    input().value = "  To\u00a0\u200bshow\t\u202e it ";
+    submit();
+    const { settings: s } = await accept(), v = s.views[1];
+    return same(wrong, ["Enter a name.", "Enter a name.", "This name is taken.", "This name is taken.", "A name has at most 40 characters."]) ||
+      same({ ...v, id: /^[a-z0-9]{1,24}$/.test(v.id) }, { id: true, name: "To show it", groups: [], hidden: [], pictures: false, recent: true, closed: "30" }) ||
+      same([s.active, checked(), $("ask").open, state.view === v.id, /not in use/.test(text("view")), document.activeElement.dataset.fk], ["v1", "v1", false, true, true, "addview|"]);
+  });
+
+  await check("a name that is not stored stays in the dialog", async () => {
+    await fresh();
+    press("addgroup|");
+    $("ask").querySelector("input").value = "Sea";
+    $("ask").querySelector("form").requestSubmit();
+    next().ok({ error: { code: "settings_not_written", reason: "x" } }, 500);
+    await wait();
+    const stays = [$("ask").open, $("ask").querySelector("input").value, text("banner"), /Not saved/.test($("askproblem").textContent)];
+    closeDialog();
+    await wait();
+    return same(stays, [true, "Sea", "", true]) || same([text("banner"), text("saved"), document.activeElement.dataset.fk], ["", "✓ Saved", "addgroup|"]);
+  });
+
+  await check("a move says first what a view would show, and nothing moves without a yes", async () => {
+    await fresh();
+    choose("move|p3", "g1");
+    const asked = [$("ask").open, text("ask").includes("“Work” will also show: Oak"), next() ?? null, key("move|p3").value];
+    closeDialog();
+    await wait();
+    const no = [next() ?? null, key("move|p3").value, document.activeElement.dataset.fk];
+    choose("move|p1", "g2");
+    const less = text("ask").includes("“Work” will no longer show: Fern");
+    press("done");
+    const sent = await accept();
+    return same(asked, [true, true, null, "g2"]) || same(no, [null, "g2", "move|p3"]) || same([less, sent.settings.projects[0].group, $("ask").open], [true, "g2", false]);
+  });
+
+  await check("a move that changes no view is not asked about", async () => {
+    await fresh();
+    choose("move|p2", "none"); // hidden by itself anyway
+    const { settings: s } = await accept();
+    return same([$("ask").open, s.projects[1].group], [false, null]);
+  });
+
+  await check("several at once, found by search and filter", async () => {
+    await fresh();
+    press("pick|p1");
+    const search = key("search");
+    search.focus();
+    search.value = " MO";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    const one = [listed(), state.picked.size, document.activeElement === key("search")];
+    search.value = "";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    press("waiting|");
+    const waiting = [listed(), key("filter|").value];
+    choose("filter|", "g1");
+    press("pickall|");
+    const two = [listed(), [...state.picked], /2 checked/.test(text("list"))];
+    choose("movepicked|", "g2");
+    press("done");
+    const sent = await accept();
+    return same(one, [["p2"], 0, true]) || same(waiting, [["p4"], "none"]) || same(two, [["p1", "p2"], ["p1", "p2"], true]) ||
+      same([sent.settings.projects.map((p) => p.group), state.picked.size], [["g2", "g2", "g2", null, "g1"], 0]);
+  });
+
+  await check("what a view shows, hides and leaves out", async () => {
+    await fresh();
+    const words = text("view"), sights = ["sight|p1", "sight|p2"].map((fk) => key(fk).textContent), oak = document.querySelector("[data-project=p3] .sight");
+    press("sight|p2");
+    const shown = await accept();
+    press("sight|p1");
+    const hidden = await accept();
+    press("group|g1");
+    const group = await accept();
+    return (/Shows 1 project.*1 project in these groups is hidden individually.*comment that names another project.*3 comments/.test(words) ? "" : words) ||
+      same([sights, oak.tagName, oak.textContent], [["Shown", "Hidden"], "SPAN", "Hidden with its group"]) ||
+      same([shown.settings.views[0].hidden, hidden.settings.views[0].hidden, group.settings.views[0].groups, group.settings.views[0].hidden], [[], ["p1"], [], ["p1"]]);
+  });
+
+  await check("the switches of All belong to All, and All cannot be changed in any other way", async () => {
+    await fresh();
+    choose("view|", "all");
+    const words = text("view");
+    press("toggle|recent");
+    const { settings: s } = await accept();
+    return same([s.all.recent, s.views[0].recent, s.active], [true, true, "v1"]) || (/every project/.test(words) && !key("group|g1") && !key("sight|p1") ? "" : words);
+  });
+
+  await check("a view in use cannot be deleted, another one can after a question", async () => {
+    await fresh(settings({ views: [aView(), aView({ id: "v2", name: "Second" })] }));
+    press("manageviews|");
+    const buttons = [!!key("deleteview|v1"), !!key("deleteview|v2")];
+    press("deleteview|v2");
+    const before = next() ?? null;
+    press("done");
+    const { settings: s } = await accept();
+    return same([buttons, before, s.views.map((v) => v.id)], [[false, true], null, ["v1"]]);
+  });
+
+  await check("a deleted group leaves its projects without one", async () => {
+    await fresh();
+    press("managegroups|");
+    press("deletegroup|g1");
+    const words = text("ask");
+    press("done");
+    const { settings: s } = await accept();
+    return (/no longer show: Fern/.test(words) && /2 projects in it will have no group, and views of your own will not show them/.test(words) ? "" : words) || same([s.groups.map((g) => g.id), s.views[0].groups, s.projects.map((p) => p.group)], [["g2"], [], [null, null, "g2", null, null]]);
+  });
+
+  // --- the order
+  const move = (el, type, x, y, more = {}) => el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, isPrimary: true, button: 0, clientX: x, clientY: y, ...more }));
+  Element.prototype.setPointerCapture = () => {}; // these pointers are not real
+  const strike = (k) => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+  const middle = (id) => { const r = rowOf(id).getBoundingClientRect(); return [r.left + 5, (r.top + r.bottom) / 2]; };
+  const order = (sent) => sent.settings.order;
+  // The server lists the projects in their order.
+  async function acceptMove() {
+    const r = next(), doc = stored(r.sent);
+    doc.projects.sort((a, b) => doc.order.indexOf(a.id) - doc.order.indexOf(b.id));
+    r.ok(answer(doc));
+    await wait();
+    return r.sent;
+  }
+  const five = () => settings({ projects: [project("p1", "Fern", "g1"), project("m1", "Old", "g1", { into: "p1" }), project("p2", "Moss", "g1"), project("p9", "Gone", "g1", { now: false }), project("p3", "Oak", "g2"), project("p4", "Pine")] });
+
+  await check("a mouse moves a row after 5 pixels, and what is said on the way is what comes", async () => {
+    await fresh(five());
+    let [x, y] = middle("p4");
+    const grip = key("grip|p4");
+    move(grip, "pointerdown", x, y);
+    move(grip, "pointermove", x, y - 4);
+    const four = document.querySelector(".lifted");
+    [, y] = middle("p2");
+    move(grip, "pointermove", x, y - 1);
+    const over = [text("list").match(/To position (\d)/)[1], document.querySelector(".line-above").dataset.project, listed().join()];
+    move(grip, "pointerup", x, y - 1);
+    const during = [listed(), text("saved"), key("grip|p1").getAttribute("aria-disabled"), text("said")];
+    const sent = await acceptMove();
+    return same([four, over, during], [null, ["2", "p2", "p1,p2,p3,p4"], [["p1", "p4", "p2", "p3"], "Saving…", "true", ""]]) ||
+      same([order(sent), listed(), text("said"), document.activeElement.dataset.fk], [["p1", "m1", "p4", "p2", "p9", "p3"], ["p1", "p4", "p2", "p3"], "Pine, position 2 of 4", "grip|p4"]) ||
+      same(listed().indexOf("p4") + 1, Number(over[0]));
+  });
+
+  await check("a finger has to stay for a moment", async () => {
+    await fresh(five());
+    const [x, y] = middle("p1"), [, down] = middle("p4"), touch = { pointerType: "touch" }, grip = key("grip|p1");
+    move(grip, "pointerdown", x, y, touch);
+    move(grip, "pointermove", x, y + 30, touch); // scrolls or misses
+    await new Promise((done) => setTimeout(done, 300));
+    const early = document.querySelector(".lifted");
+    move(grip, "pointerup", x, y + 30, touch);
+    move(grip, "pointerdown", x, y, touch);
+    await new Promise((done) => setTimeout(done, 300));
+    const late = document.querySelector(".lifted")?.dataset.project;
+    move(grip, "pointermove", x, down + 1, touch);
+    const line = document.querySelector(".line-below").dataset.project;
+    move(grip, "pointerup", x, down + 1, touch);
+    const sent = await acceptMove();
+    return same([early, late, line, order(sent), listed()], [null, "p1", "p4", ["m1", "p2", "p9", "p3", "p4", "p1"], ["p2", "p3", "p4", "p1"]]);
+  });
+
+  await check("Escape, an interruption and a drop beside the list put the row back", async () => {
+    await fresh(five());
+    const [x, y] = middle("p1"), [, down] = middle("p3"), bad = [];
+    const ends = { escape: () => strike("Escape"), cancel: (g) => move(g, "pointercancel", x, down), lost: (g) => move(g, "lostpointercapture", x, down),
+      beside: (g) => { move(g, "pointermove", x - 400, down); move(g, "pointerup", x - 400, down); }, redraw: () => draw() };
+    for (const [name, end] of Object.entries(ends)) {
+      const grip = key("grip|p1");
+      grip.focus();
+      move(grip, "pointerdown", x, y);
+      move(grip, "pointermove", x, down);
+      const lifted = !!document.querySelector(".lifted");
+      end(grip);
+      move(grip, "pointerup", x, down);
+      if (!lifted || document.querySelector(".lifted, .line-above, .line-below") || rowOf("p1").style.transform || next() || listed().join() !== "p1,p2,p3,p4") bad.push(name);
+      if (name !== "redraw" && text("said") !== "Canceled. Fern, position 1 of 4") bad.push(`${name}: ${text("said")}`);
+      $("said").textContent = "";
+    }
+    return bad.join();
+  });
+
+  await check("a row that is dragged far below does not make the page longer", async () => {
+    await fresh(five());
+    const [x, y] = middle("p1"), grip = key("grip|p1"), high = document.querySelector(".projects").getBoundingClientRect().height;
+    move(grip, "pointerdown", x, y);
+    move(grip, "pointermove", x, y + 5000);
+    const by = parseFloat(rowOf("p1").style.transform.slice(11)), words = text("list").includes("Let go to put it back");
+    strike("Escape");
+    move(grip, "pointerup", x, y);
+    return same([by > 0 && by < high, words], [true, true]);
+  });
+
+  await check("the keys take a row, move it, drop it and put it back", async () => {
+    await fresh(five());
+    key("grip|p3").focus();
+    strike("ArrowUp"); // not taken yet
+    const before = listed().join();
+    strike(" ");
+    const said = [text("said")];
+    for (const k of ["ArrowUp", "ArrowUp", "ArrowUp"]) strike(k);
+    said.push(text("said"), listed().join(), document.activeElement.dataset.fk);
+    strike("Escape");
+    said.push(text("said"), listed().join(), next() ?? null);
+    strike(" ");
+    strike("End");
+    strike("Tab");
+    said.push(listed().join());
+    strike(" ");
+    strike("Home");
+    strike("Enter");
+    const sent = await acceptMove();
+    return same([before, ...said], ["p1,p2,p3,p4", "Oak picked up, position 3 of 4. Move it with the arrow keys, drop it with Enter, cancel with Escape.", "Oak, position 1 of 4", "p3,p1,p2,p4", "grip|p3",
+      "Canceled. Oak, position 3 of 4", "p1,p2,p3,p4", null, "p1,p2,p3,p4"]) || same([order(sent), listed(), document.activeElement.dataset.fk, text("said")], [["p3", "p1", "m1", "p2", "p9", "p4"], ["p3", "p1", "p2", "p4"], "grip|p3", "Oak, position 1 of 4"]);
+  });
+
+  await check("the menu moves up, down and to a position", async () => {
+    await fresh(five());
+    press("menu|p1");
+    const first = [key("up|p1").getAttribute("aria-disabled"), document.activeElement.dataset.fk];
+    key("up|p1").click();
+    const nothing = next() ?? null;
+    strike("ArrowDown");
+    const second = document.activeElement.dataset.fk;
+    strike("Escape");
+    const closed = [document.querySelector("[role=menu]"), document.activeElement.dataset.fk, key("menu|p1").getAttribute("aria-expanded")];
+    press("menu|p1");
+    key("down|p1").click();
+    await acceptMove();
+    const down = [listed().join(), document.activeElement.dataset.fk];
+    press("menu|p4");
+    const last = key("down|p4").getAttribute("aria-disabled");
+    key("moveto|p4").click();
+    const input = () => $("ask").querySelector("input"), wrong = [];
+    for (const v of ["0", "5", "1.5", ""]) {
+      input().value = v;
+      press("done");
+      await wait();
+      wrong.push(text("askproblem"));
+    }
+    input().value = "1";
+    press("done");
+    await acceptMove();
+    return same([first, nothing, second, closed], [["true", "down|p1"], null, "moveto|p1", [null, "menu|p1", "false"]]) || same([down, last, wrong], [["p2,p1,p3,p4", "menu|p1"], "true", Array(4).fill("Position (1 to 4)")]) ||
+      same([listed().join(), $("ask").open, document.activeElement.dataset.fk, text("said")], ["p4,p2,p1,p3", false, "menu|p4", "Pine, position 1 of 4"]);
+  });
+
+  await check("a move that is not stored goes back and can be tried again", async () => {
+    await fresh(five());
+    key("grip|p1").focus();
+    for (const k of [" ", "ArrowDown", "Enter"]) strike(k);
+    const during = listed().join();
+    next().ok({ error: { code: "settings_not_written", reason: "x" } }, 500);
+    await wait();
+    const after = [listed().join(), /Not saved/.test(text("banner")), text("said").startsWith("Fern, position 1")];
+    press("again|");
+    const sent = await acceptMove();
+    return same([during, after, order(sent), listed().join()], ["p2,p1,p3,p4", ["p1,p2,p3,p4", true, false], ["m1", "p2", "p9", "p1", "p3", "p4"], "p2,p1,p3,p4"]);
+  });
+
+  await check("a move without an answer that was stored is no other settings", async () => {
+    await fresh(five());
+    key("grip|p1").focus();
+    for (const k of [" ", "End", "Enter"]) strike(k);
+    const { sent } = next(), doc = stored(sent);
+    next().fail();
+    await wait();
+    doc.projects.sort((a, b) => doc.order.indexOf(a.id) - doc.order.indexOf(b.id));
+    next().ok(answer(doc));
+    await wait();
+    return same([text("banner"), listed().join()], ["", "p2,p3,p4,p1"]);
+  });
+
+  await check("nothing moves while the list is searched, filtered or stored, or when in doubt", async () => {
+    await fresh(settings({ projects: [project("p1", "Fern", "g1"), project("p2", "Moss", "g1"), project("p5", "Ash", null, { unsure: true })] }));
+    const tryAll = (id) => {
+      const [x, y] = middle(id), grip = key(`grip|${id}`);
+      $("said").textContent = "";
+      grip.focus();
+      strike(" ");
+      const held = !!state.moving;
+      move(grip, "pointerdown", x, y);
+      move(grip, "pointermove", x, y + 60);
+      const dragged = !!document.querySelector(".lifted");
+      move(grip, "pointerup", x, y + 60);
+      key(`menu|${id}`).click();
+      return [held, dragged, !!document.querySelector("[role=menu]"), grip.getAttribute("aria-disabled"), text("said")];
+    };
+    const doubt = tryAll("p5"), no = "The order cannot be changed while you search or filter.";
+    choose("filter|", "g1");
+    const filtered = tryAll("p1"), said = text("list").includes(no);
+    press("unfilter|");
+    const back = [listed(), key("grip|p1").getAttribute("aria-disabled")];
+    press("toggle|recent");
+    const storing = tryAll("p1");
+    await accept();
+    return same(doubt, [false, false, false, "true", "Ash is to be confirmed. Move it to a group first, then it can have a place."]) || same([filtered, said], [[false, false, false, "true", no], true]) ||
+      same(back, [["p1", "p2", "p5"], null]) || same(storing.slice(0, 4), [false, false, false, "true"]);
+  });
+
+  await check("back to the automatic order is asked about, and only the order goes", async () => {
+    await fresh(five());
+    const none = key("autoorder|") ?? null;
+    await fresh({ ...five(), order: ["p2", "p1", "m1", "p9", "p3", "p4"] });
+    press("autoorder|");
+    const asked = [document.activeElement.dataset.fk, /cannot be brought back.*Groups, merged projects and what is shown stay/.test(text("ask"))];
+    press("cancel"); // is data-close, too
+    await wait();
+    const no = [$("ask").open, next() ?? null, document.activeElement.dataset.fk];
+    press("autoorder|");
+    press("done");
+    const was = sendable(state.doc), { settings: s, ...rest } = await accept();
+    return same([none, asked, no], [null, ["cancel", true], [false, null, "autoorder|"]]) || same([s, Object.keys(rest)], [{ ...was, order: [] }, ["base"]]) ||
+      same([$("ask").open, key("autoorder|") ?? null, document.activeElement.dataset.fk, posted], [false, null, "section|projects", ["changed"]]);
+  });
+
+  await check("an order that could not be cleared is still there", async () => {
+    const order = ["p2", "p1", "m1", "p9", "p3", "p4"];
+    await fresh({ ...five(), order });
+    press("autoorder|");
+    press("done");
+    next().ok({ error: { code: "settings_not_written", reason: "x" } }, 500);
+    await wait();
+    const failed = [$("ask").open, /Not saved/.test(text("askproblem")), key("done").textContent, state.doc.order];
+    press("done");
+    next().ok({ error: { code: "settings_changed" } }, 409);
+    await wait();
+    next().ok(answer({ ...five(), order }));
+    await wait();
+    return same(failed, [true, true, "Try again", order]) || same([$("ask").open, /make the change again/.test(text("banner")), !!key("again|"), !!key("autoorder|")], [false, true, false, true]);
+  });
+
+  await check("without a group the page says how to begin and leads there", async () => {
+    await fresh(undefined, undefined, { closed: true });
+    const none = key("toprojects|") ?? null;
+    await fresh(settings({ groups: [], views: [], active: "all", projects: [project("p1", "Fern")] }), undefined, { closed: true });
+    const words = text("switch");
+    press("toprojects|");
+    return same([none, words, state.open, document.activeElement.dataset.fk, listed()], [null, "Switch view✓ AllAdd a group under Manage projects and move projects into it. Then choose the group under “Contents of the views”.",
+      { view: false, projects: true }, "section|projects", ["p1"]]);
+  });
+
+  await check("the menu of the views says that it is for editing", async () => {
+    await fresh();
+    return same([key("view|").closest(".row").textContent.startsWith("Editing"), document.querySelector(".sights").dataset.room], [true, "Shown\nHidden\nHidden with its group"]);
+  });
+
+  await check("a click beside an open menu still finds its button", async () => {
+    await fresh(five());
+    press("menu|p1");
+    const box = key("pick|p2");
+    move(box, "pointerdown", 0, 0);
+    return same([document.querySelector("[role=menu]"), box.isConnected], [null, true]);
+  });
+
+  const noChange = { more: 0, less: 0, shared: 0, notes_more: 0, notes_less: 0 };
+  const counted = (before, after, v1 = {}) => ({ before: { projects: before }, after: { projects: after }, changes: { all: noChange, v1: { ...noChange, ...v1 } } });
+
+  await check("two projects are merged after a look at what it does", async () => {
+    await fresh();
+    press("pick|p2");
+    const one = !!key("merge|");
+    press("pick|p1");
+    press("merge|");
+    const choice = [text("ask"), key("keep|").value, next() ?? null];
+    press("done");
+    const tried = next(), during = [text("ask").includes("Counting…"), text("saved"), posted.length];
+    $("ask").querySelector("form").requestSubmit(); // once is enough
+    tried.ok(counted({ p1: 12, p2: 8 }, { p1: 18 }, { more: 8, shared: 2, notes_more: 1 }));
+    await wait();
+    const words = text("ask"), sofar = requests.length;
+    press("done");
+    const sent = await accept();
+    return (/Moss 8 items.*Fern · Garden · 12 items/.test(choice[0]) ? "" : choice[0]) || same([one, choice[1], choice[2], during], [false, "p1", null, [true, "✓ Saved", 0]]) ||
+      same([tried.sent.try, tried.sent.settings.projects.map((p) => p.into), sofar], [true, [null, "p1", null, null, null], 2]) ||
+      (/Moss → Fern8 items \+ 12 items − 2 in both = 18 items/.test(words) && /“Work” hides “Moss” now\. “Work” will show 8 more items\. 2 of them are in both/.test(words) && /1 more comment/.test(words) && /comments still say “Moss”/.test(words) ? "" : words) ||
+      same([sent.try, sent.settings.projects[1], $("ask").open, listed(), state.picked.size, document.activeElement.dataset.fk, posted],
+        [undefined, { id: "p2", group: "g1", into: "p1" }, false, ["p1", "p3", "p4"], 0, "unfold|p1", ["changed"]]);
+  });
+
+  await check("the other one can be kept, and there is a way back and out", async () => {
+    await fresh();
+    for (const id of ["p1", "p3"]) press(`pick|${id}`);
+    press("merge|");
+    choose("keep|", "p3");
+    const chosen = [key("keep|").value, /Fern 12 items/.test(text("ask"))];
+    press("done");
+    const { sent } = next();
+    next().ok(counted({ p1: 12, p3: 1 }, { p3: 13 }, { less: 12 }));
+    await wait();
+    const words = text("ask");
+    $("ask").querySelector("[data-back]").click();
+    const back = [key("keep|").value, next() ?? null];
+    closeDialog();
+    await wait();
+    return same([chosen, sent.settings.projects[0].into, back], [["p3", true], "p3", ["p3", null]]) ||
+      (/“Work” hides “Oak” now\. “Work” will show 12 items less/.test(words) && !/in both/.test(words) ? "" : words) || same([state.picked.size, document.activeElement.dataset.fk], [2, "merge|"]);
+  });
+
+  await check("what is merged already goes along, and a preview that comes too late opens nothing", async () => {
+    await fresh(settings({ projects: [project("p1", "Fern", "g1"), project("p2", "Moss", "g1", { into: "p1" }), project("p3", "Oak", "g2")] }));
+    for (const id of ["p1", "p3"]) press(`pick|${id}`);
+    press("merge|");
+    choose("keep|", "p3");
+    press("done");
+    const late = next();
+    closeDialog();
+    press("addgroup|");
+    late.ok(counted({}, {}));
+    await wait();
+    return same([late.sent.settings.projects.map((p) => p.into), text("asktitle")], [["p3", "p3", null], "Add a group"]);
+  });
+
+  await check("a preview that fails says why and merges nothing", async () => {
+    await fresh();
+    for (const id of ["p1", "p2"]) press(`pick|${id}`);
+    press("merge|");
+    press("done");
+    next().fail();
+    await wait();
+    const failed = [$("ask").open, text("askproblem"), key("done").textContent, posted.length];
+    press("done");
+    next().ok({ error: { code: "settings_changed" } }, 409);
+    await wait();
+    next().ok(answer());
+    await wait();
+    return same(failed, [true, "The service does not answer. It may not be running.", "Try again", 0]) ||
+      same([$("ask").open, /make the change again/.test(text("banner")), requests.filter((r) => r.method === "PUT" && !r.sent.try).length], [false, true, 0]);
+  });
+
+  await check("a merged project stands under the other one and can be separated", async () => {
+    await fresh(settings({ projects: [project("p1", "Fern", "g1"), project("p2", "Moss", "g1", { into: "p1" }), project("p3", "Oak", "g2")] }));
+    const closed = [listed(), text("list").includes("Moss"), key("unfold|p1").textContent.trim(), key("unfold|p1").getAttribute("aria-expanded")];
+    press("unfold|p1");
+    const open = [key("unfold|p1").getAttribute("aria-expanded"), text("list").includes("Moss"), document.activeElement.dataset.fk];
+    press("separate|p2");
+    const tried = next();
+    tried.ok(counted({ p1: 18 }, { p1: 12, p2: 8 }, { less: 8 }));
+    await wait();
+    const words = text("ask");
+    press("done");
+    const sent = await accept();
+    return same(closed, [["p1", "p3"], false, "1 merged", "false"]) || same(open, ["true", true, "unfold|p1"]) || same([tried.sent.try, tried.sent.settings.projects[1].into], [true, null]) ||
+      (/Fern 18 items → Fern 12 items, Moss 8 items.*in “Garden”.*“Work” will show 8 items less/.test(words) && !/Other merged/.test(words) ? "" : words) ||
+      same([sent.settings.projects[1], sent.settings.views[0].hidden, listed(), document.activeElement.dataset.fk], [{ id: "p2", group: "g1", into: null }, ["p2"], ["p1", "p2", "p3"], "pick|p2"]);
+  });
+
+  await check("what was merged earlier stays when one of a chain is separated, and a name in the questions is no HTML", async () => {
+    await fresh(settings({ projects: [project("p1", "Fern", "g1"), project("p2", "<b>Moss</b>", "g1", { into: "p1" }), project("p3", "Oak", "g2", { into: "p1" }), project("p4", "<i>Pine</i>")] }));
+    press("unfold|p1");
+    press("separate|p2");
+    next().ok(counted({}, {}));
+    await wait();
+    const words = text("ask");
+    closeDialog();
+    for (const id of ["p1", "p4"]) press(`pick|${id}`);
+    press("merge|");
+    press("done");
+    next().ok(counted({}, {}));
+    await wait();
+    return (/Other merged projects stay in “Fern”/.test(words) ? "" : words) || (/still say “<i>Pine<\/i>”/.test(text("ask")) && !$("ask").querySelector("i") ? "" : $("ask").innerHTML);
+  });
+
+  await check("a file that cannot be used is replaced only after a question", async () => {
+    await fresh(settings({ active: "all", views: [], groups: [] }), { problem: { code: "settings_syntax", line: 2 } });
+    const words = text("banner"), rest = [$("switch"), $("view"), $("projects")].map((el) => el.innerHTML).join("") + text("saved");
+    press("startover|");
+    const before = next() ?? null;
+    press("done");
+    const sent = await accept();
+    return (/line 2.*show no data/.test(words) ? "" : words) || same([rest, before, sent.start_over, text("banner"), checked()], ["", null, true, "", "all"]);
+  });
+
+  await check("settings that cannot be loaded are not taken for All", async () => {
+    await fresh();
+    state.doc = null;
+    load();
+    next().fail();
+    await wait();
+    const words = text("banner"), rest = text("switch");
+    press("reload|");
+    next().ok(answer());
+    await wait();
+    return (/cannot be read/.test(words) ? "" : words) || same([rest, text("banner"), checked()], ["", "", "v1"]);
+  });
+
+  await check("a change in another tab is read, without telling the others again", async () => {
+    await fresh();
+    channel.onmessage({ data: "changed" });
+    next().ok(answer(settings({ active: "all" })));
+    await wait();
+    return same([checked(), posted], ["all", []]);
+  });
+
+  await check("a load that a change overtakes is not drawn", async () => {
+    await fresh();
+    load();
+    const late = next();
+    press("switch|all");
+    const put = requests.at(-1);
+    put.ok(answer(stored(put.sent)));
+    await wait();
+    late.ok(answer());
+    await wait();
+    return same(checked(), "all");
+  });
+
+  await check("a name is never HTML", async () => {
+    const evil = '<img src=x onerror="failures.push(1)">\'"&';
+    await fresh(settings({ views: [aView({ name: evil })], groups: [{ id: "g1", name: evil }, { id: "g2", name: evil + 2 }], projects: [project("p1", evil, "g1"), project("p3", evil + 3, "g2")] }));
+    for (const fk of ["manageviews|", "renameview|v1", "managegroups|", "deletegroup|g1"]) {
+      press(fk);
+      if (document.querySelector("img")) return fk;
+    }
+    closeDialog();
+    await wait();
+    choose("move|p3", "g1");
+    return document.querySelector("img") ? "an element" : same($("ask").textContent.includes(evil), true);
+  });
+
+  await check("the other languages, with a section open", async () => {
+    await fresh();
+    for (const tag of ["zh-Hant-TW", "ja", "en"]) {
+      useLanguage(tag);
+      drawWords();
+      draw();
+      if (!text("view").includes("Work") || document.title !== `orca-bot-dashboard · ${t("page.settings")}`) return tag;
+    }
+  });
+
+  const bad = results.filter((r) => r.bad);
+  closeDialog();
+  $("stage").remove();
+  document.getElementById("out").textContent = results.map((r) => `${r.bad ? "FAIL" : "ok  "} ${r.name}${r.bad ? `\n     ${r.bad}` : ""}`).join("\n");
+  document.title = `${bad.length ? "FAIL" : "PASS"} ${results.length - bad.length}/${results.length}`;
+})();
+</script>
+</body>
+</html>

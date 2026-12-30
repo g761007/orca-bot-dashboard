@@ -35,6 +35,7 @@ function foldTeam() {
 }
 
 function teamMember(m) {
+  if (!m.state) return `<li>${face(m.name, 32)}<b>${botName(m.name)}</b></li>`; // the server does not say what it does
   const doing = m.number ? `<button class="link" lang="${textLanguage(m.title)}" data-item="${m.number}" data-fk="${esc(`team|${m.name}`)}" title="${esc(`#${m.number} ${ownText(m.title)}`)}">${esc(ownText(m.title))}</button>` : "";
   return `<li class="st-${TEAM_TONE[m.state] ?? "planned"}">${face(m.name, 32)}<b>${botName(m.name)}</b>` +
     `<span class="doing"><span><i aria-hidden="true">${TEAM_ICON[m.state]}</i> ${tHtml(`team.${m.state}`)}</span>${doing}</span></li>`;

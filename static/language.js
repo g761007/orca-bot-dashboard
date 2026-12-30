@@ -61,10 +61,11 @@ function problemText(problem) {
   return t(has(key) ? key : "server.unknown", values);
 }
 
-// The fixed words of index.html: data-t names the text, data-t-label the aria-label.
+// The fixed words of index.html: data-t names the text, data-t-label the aria-label, data-t-tip that and the title.
 function applyWords() {
   for (const el of document.querySelectorAll("[data-t]")) el.textContent = t(el.dataset.t);
   for (const el of document.querySelectorAll("[data-t-label]")) el.setAttribute("aria-label", t(el.dataset.tLabel));
+  for (const el of document.querySelectorAll("[data-t-tip]")) { el.title = t(el.dataset.tTip); el.setAttribute("aria-label", el.title); }
 }
 
 // ---------------------------------------------------------------- numbers and dates

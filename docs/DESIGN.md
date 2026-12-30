@@ -67,6 +67,10 @@ Short and natural, as a product made in that language would say it, not word for
 | Open | 未結案 | 未終了 | |
 | No project | 未分類 | 未分類 | group |
 | Unknown | 未知 | 不明 | |
+| Settings | 設定 | 設定 | page |
+| View (what the pages show) | 檢視 | 表示 | settings |
+| Group (of projects) | 群組 | グループ | settings; without one: No group, 未分類, 未分類 |
+| Merge, Separate (projects) | 合併、拆開 | 統合、統合を解除 | settings |
 
 - **English:** sentence case, American spelling, 24-hour times, “curly quotes”, no full stop after a label. A message of the server that is put into a sentence begins with a small letter and has no full stop.
 - **繁體中文:** the words of Taiwan, full-width punctuation, 「」 for quotes, a space between Chinese and Latin letters or numbers.
@@ -123,6 +127,65 @@ Pictures stand below the text of their comment:
 - The page asks with `/api/picture?item=…&comment=…&n=…` and never learns where a file is. `dashboard/pictures.py` says what is stored and which files are allowed. Whether an item can be seen is decided in one place for its texts and its pictures (`_item` in `dashboard/server.py`).
 - When the text of a comment or a status note names a file in Orca's folder by its whole path, every page shows only the name of the file. The stored text keeps the path, and other paths stay as they are.
 - Text inside a picture is not masked.
+
+## Settings and what is hidden
+
+A view shows some projects and hides all others. All shows everything and is always there. The pages other than the settings page never say which view is active or that something is hidden.
+
+**Filtered first.** `dashboard/visible.py` is the only way from the database to a page: it merges the projects, then filters the items, and only the rest is counted and drawn. Every address with data is in a table in `dashboard/server.py`, and `tests/test_visible.py` asks all of them for what is hidden; an address that the test does not know makes it fail.
+
+- An item is there only when every project it belongs to is recognised, in a chosen group and not hidden by itself. Items without a project, new projects and items that also belong to a hidden project are not there. The same goes for an item with a pull request or a GitHub address in a repository of a hidden project, or of one that nobody named.
+- An item is also hidden when its whole title, or the label or address of any of its links, names a project that is not shown: by its name, an alias, an earlier name that the settings still know, or its repository. This decides only whether the item is seen; the project it is counted for stays the same, and All is not affected. See "Names in texts" below.
+- What is hidden answers exactly like what does not exist.
+- A bot is listed only when it has an item that is shown, and has a state only while its worker is busy with one. Undelivered messages name no project, so a view of your own has none. An error of Orca loses the number of the item and the name of the bot.
+- An item that is hidden is no gap in a chart. An item that Orca removed before it was stored still is.
+- An item is hidden, too, when its description, its done-means or the question that waits for the owner names such a project. A comment that does, in its text or in the name of a picture, is not there, and the picture is not either. A change of the status stays and looks as if it had no note; a new note on the same status is not there at all. No number and no time counts what is left out: the last activity, for one, is that of the newest event that is shown. Only the settings page says how many are left out. The author of a comment is still named.
+- Without pictures, neither a title nor the reason of a wait keeps the place or the name of one. An item has no pictures, no number of them, no names and no places of files, and `/api/picture` answers as if there were none.
+- The two signs of news of `/api/look` are mixed with a random value as soon as there are settings, so they tell nothing.
+- When the settings change while an answer is made, it is made again.
+- An open page keeps nothing of what may be hidden now. It empties itself at once and loads again, so an answer that is still on its way is never drawn. The settings page tells the other tabs of the same browser (`BroadcastChannel`, without any content). Any other page learns it from `X-Page-State`, a header of every answer with data that is there only with settings and is mixed like the signs of news: within 10 seconds on the project board and a minute elsewhere, while the page is seen. A page that the browser brings back loads again, too.
+- The name in the address of a single project is no title before the server knows the project. With settings, the address of a project that is not there becomes that of the project board.
+- The page sends a range of closed items only after the reader chose one. Until then the one of the view counts.
+
+**Names in texts** (`dashboard/names.py`). In doubt a name counts, because what is missed here is seen by others:
+
+- Upper and lower case, full-width letters and invisible characters make no difference. An address counts as it is and with its `%20` and the like written out.
+- A name in Latin letters has to be a word of its own. `-`, `_`, a full stop, a digit and a new capital letter end a word: `Dragon` is in `dragon-ios`, `my_dragon`, `dragon2` and `DragonKit`, but not in `dragonfly`. A name that ends with a digit is not in one with more digits. Short names follow the same rule: `AI` is in `ai-tool`, not in `main`.
+- The words of a name can be written together, or with spaces, `-`, `_`, full stops, `+`, `/`, `·` or `–` between them: `Star Quest` is also `star-quest`, `StarQuest`, `Star + Quest` and the folder `star/quest`. A name of one word is never found in pieces, and `C++` keeps its signs.
+- The marks of Markdown between two words of a name make no difference (`**Star** Quest`). A name with a mark inside a word is not found.
+- A Chinese name counts anywhere. A name in katakana is not in a longer run of katakana.
+- A name does not count where it is only a part of a longer name that is shown: `orca` in `orca-bot-dashboard`. `+`, `/`, `·` and `–` can also stand between two projects, so in `Star + Quest` a hidden `Star` counts, also when `Star Quest` is shown.
+- Folders above all work can be called like a project. The beginning of a path, the site and owner of an address and the owner of a repository say nothing when more than half of all links of that kind have it, in items of at least three projects. They say nothing in a description or a comment either.
+
+**The settings page** (`/settings`) has files of its own, which the other pages do not load, and is the only one that asks for `/api/settings`.
+
+- It opens with two closed sections. What is closed is not in the page at all, so neither a tip nor a screen reader tells a name or a number. The sections close again when the view is switched and when the page is opened or comes back.
+- The check mark under “Switch view” is always the view that the server uses. A change is drawn when it is stored. When it is not, the page says so, keeps the old state and offers to try again or to discard it. After no answer at all it first asks the server what it has.
+- The arrow keys only move the focus along the views; Space or Enter switches. With the usual behaviour of a radio group, passing All would show everything for a moment. It is marked up as a radio group in a toolbar, the pattern in which arrows do not choose.
+- “Contents of the views” can change a view that is not in use. Moving projects to a group asks first when a view would show or hide others than before.
+- Two checked projects can be merged. The page asks which one stays, and then says how many items it will have and, for every view, how many items, comments and notes it will show more or less. Separating asks in the same way. The server counts both times by the rules of the pages (`"try": true`), so what is said is what comes. What was merged into a project goes along when that one is merged, and stays in the other one when only the first is separated again; the question says so. It also says that the name of a merged project stays in full titles, links and comments.
+- The list has the order of the project board. A row is moved by its handle, with a mouse, a long press or the keys (Space takes it, the arrows move it, Enter drops it, Escape puts it back), or with the menu at its end. While the list is searched or filtered, and while something is stored, nothing can be moved. When a move is not stored, the row is back where it was.
+- “Restore automatic order” stands beside the words about dragging once there is an order of your own. It asks first, with the focus on Cancel, and clears only the order: groups, merged projects, what is hidden and the views stay.
+- On a wide window all rows of the list share their columns, and the one with “Shown” and “Hidden” is as wide as its longest word in that language, so nothing moves when one changes. In a narrower window a row has two lines, and on a phone everything to press is at least 44 px high and wide.
+- While there is no group, a line under “Switch view” says how to begin and opens “Manage projects”. The menu that chooses which view is edited has the word “Editing” before it, so nobody takes it for the switch.
+- Deleting a group leaves its projects without one, so views of your own do not show them any more. The question says so.
+- How many comments and notes a view leaves out stands there, in the open section, and nowhere else.
+- When the settings became others meanwhile, the page loads them and says so. It never sends an old draft on a new state.
+
+**The file** is `settings.json` beside `projects.ini`, readable only for its owner and not in Git. `projects.ini` stays yours; the page never writes it. A change is written to a new file (`settings.json.writing-…`) that then replaces the old one; what a killed program left of such files goes with the next change. The page sends back the state it started from (`base`, made of both files), and when one of them is another one by then, nothing is saved.
+
+**In doubt nothing is shown.** When the file cannot be read, is not valid or names a view that does not exist, the pages say only that the data cannot be read; the settings page says why. The database remembers that there was a file (`settings_saved`, one row without any name), so a file that is gone counts as unreadable as well, not as All. Only when there never was one, everything is shown. An older version of the program does not know the file and shows everything.
+
+**How a project is recognised.** It has an id in the file, together with every name and alias it had. When `projects.ini` and the file disagree:
+
+- A project is the one in the file when that one's last name is still among its names and aliases. So give the old name as an alias when you change a name. A new name without the old one is a new project.
+- A project that has names of two projects in the file is in doubt, and hidden, until you put it into a group. Exception: the two are merged on the settings page. Then it is the one that stays, whichever comes first in the file.
+- An alias that you move to another project puts that project in doubt for the same reason.
+- A name that is no longer in `projects.ini` still counts in titles, so a hidden project does not come back through items that name it beside another one. It is as visible as the project in the file that had it, as that one is called now, and a merged one goes with the one it is in. When several had it, or a repository that counts as a project has the same name, all of them have to be shown.
+- Merging on the settings page comes after the aliases. The merged project takes the group, the place and the name of the one it is in; its own are kept for when it is separated. That a project was hidden by itself does not go along: merged into one that is shown, it is shown. The other pages know only the project it is in: they list no name of a merged project and answer to it as to one that does not exist. The titles of items stay as they were written.
+- The first move stores the place of every project, also of those that are merged, hidden or gone. They keep it unseen, so a separated project is back where it was. A project that comes later stands at the end. Until the first move the project board sorts by itself, as before. The order says nothing on the other pages: they get the rows sorted, without a number.
+- A project in doubt has no place; it is last in the list and cannot be moved.
+- Saving something else decides nothing about a project in doubt.
 
 ## Faces
 

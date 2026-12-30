@@ -43,10 +43,10 @@ def _card(row, item, events, load_content):
     return card
 
 
-def build_board(data, now_ms, project_map, project, load_content, closed="7", bot=None):
+def build_board(data, now_ms, project_map, project, load_content, closed="7", bot=None, with_uncategorized=True):
     """load_content(number) returns the stored text of one item (store.load_item_content)."""
     items = {it["number"]: it for it in data["items"]}
-    activity = dict.fromkeys(project_map.names + [UNCATEGORIZED], 0)
+    activity = dict.fromkeys(project_map.names + [UNCATEGORIZED] * with_uncategorized, 0)
     unknown_open = 0
     for it in items.values():
         names = project_map.classify(it.get("title"), it.get("pr_refs"))

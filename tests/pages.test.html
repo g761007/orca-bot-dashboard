@@ -38,7 +38,7 @@ let answerAtOnce = null; // set while a test does not care about the order
 window.fetch = (url, options = {}) => new Promise((resolve, reject) => {
   const request = {
     url: String(url), query: new URL(url, "http://x").searchParams, done: false,
-    ok(body, status = 200) { this.done = true; resolve(new Response(typeof body === "string" || body instanceof Blob ? body : JSON.stringify(body), { status })); },
+    ok(body, status = 200, headers = {}) { this.done = true; resolve(new Response(typeof body === "string" || body instanceof Blob ? body : JSON.stringify(body), { status, headers })); },
     fail() { this.done = true; reject(new TypeError("no connection")); },
   };
   options.signal?.addEventListener("abort", () => { request.done = true; reject(options.signal.reason); });
@@ -121,6 +121,8 @@ function everything(r) {
   else if (r.url.includes("/api/status")) r.ok({ syncing: false });
   else r.ok({}, 202);
 }
+// The event of a dialog comes late on a busy computer.
+const closed = (d) => (d.open ? new Promise((done) => { d.addEventListener("close", done, { once: true }); d.close(); }) : null);
 async function check(name, fn) {
   let bad;
   failures.length = 0;
@@ -134,7 +136,8 @@ async function start(tab, project = "") {
   for (const id of ["wall", "board", "ptabs", "projectinfo"]) document.getElementById(id).innerHTML = ""; // a new page
   facePictures.clear(); askedPictures.clear();
   Object.assign(state, { tab, boardProject: project, view: null, wall: null, board: null, kind: "month", trend: "months6", anchor: null,
-    bot: "", project: "", status: "open", cond: null, wallBot: "", wallClosed: "7" });
+    bot: "", project: "", status: "open", cond: null, wallBot: "", wallClosed: null });
+  shownState = undefined;
   answerAtOnce = everything;
   await loadView(); await wait();
   answerAtOnce = null;
@@ -248,15 +251,15 @@ async function start(tab, project = "") {
     openItem(1); await wait(); openItem(2); await wait();
     const [one, two] = [open_("/api/item/1")[0], open_("/api/item/2")[0]];
     two.ok(content("text of item 2")); await wait(); one.fail(); await wait();
-    const got = text("itembody"); dialog.close(); await wait();
+    const got = text("itembody"); await closed(dialog); await wait();
     return /text of item 2/.test(got) && !/無法載入/.test(got) ? "" : got;
   });
   await check("item window: closed and opened again, the first answer does not count", async () => {
     await start("overview");
-    openItem(1); await wait(); dialog.close(); await wait(); openItem(1); await wait();
+    openItem(1); await wait(); await closed(dialog); await wait(); openItem(1); await wait();
     const [first, second] = open_("/api/item/1");
     second.ok(content("new text")); await wait(); first.fail(); await wait();
-    const got = text("itembody"); dialog.close(); await wait();
+    const got = text("itembody"); await closed(dialog); await wait();
     return /new text/.test(got) ? "" : got;
   });
 
@@ -293,7 +296,7 @@ async function start(tab, project = "") {
   const canvas = document.createElement("canvas"); canvas.width = canvas.height = 4;
   const picture = await new Promise((done) => canvas.toBlob(done, "image/png"));
   const shown = () => [document.querySelector("#itemface img") ? "picture" : "drawn", document.getElementById("itemmeta").textContent.split(" ")[0]];
-  const until = async (test) => { for (let i = 0; i < 200 && !test(); i++) await wait(); };
+  const until = async (test) => { for (const end = performance.now() + 10000; !test() && performance.now() < end;) await wait(); }; // a busy computer takes its time
   const team = [item(1, "Acorn"), { ...item(2, "Acorn"), bot: "Atlas" }];
   async function openBefore(number, answer) { // as with an address that ends in #item-1
     await start("overview");
@@ -305,18 +308,18 @@ async function start(tab, project = "") {
   }
   const arrives = async (r) => { r.ok(picture); await until(() => facePictures.size); await wait(); };
   await check("item window: the own picture replaces the drawn face when it arrives", async () => {
-    const got = await openBefore(1, arrives); dialog.close(); await wait();
+    const got = await openBefore(1, arrives); await closed(dialog); await wait();
     return same(got, [["drawn", "Nova"], ["picture", "Nova"]]);
   });
   await check("item window: a broken or missing picture leaves the drawn face", async () => {
     const got = [];
     for (const answer of [(r) => r.ok(new Blob(["no picture"], { type: "image/png" })), (r) => r.ok({}, 404), (r) => r.fail()]) {
-      got.push((await openBefore(1, async (r) => { answer(r); for (let i = 0; i < 20; i++) await wait(); }))[1][0]); dialog.close(); await wait();
+      got.push((await openBefore(1, async (r) => { answer(r); for (let i = 0; i < 20; i++) await wait(); }))[1][0]); await closed(dialog); await wait();
     }
     return same(got, ["drawn", "drawn", "drawn"]);
   });
   await check("item window: the picture of one bot never shows in the window of another", async () => {
-    const got = await openBefore(1, async (r) => { openItem(2); await wait(); await arrives(r); }); dialog.close(); await wait();
+    const got = await openBefore(1, async (r) => { openItem(2); await wait(); await arrives(r); }); await closed(dialog); await wait();
     return same(got, [["drawn", "Nova"], ["drawn", "Atlas"]]);
   });
 
@@ -426,7 +429,7 @@ async function start(tab, project = "") {
       openItem(1); await wait(); answer(open_("/api/item/1").at(-1)); await wait();
       requests.length = 0;
       choose("en"); got.push([dialog.open, text("itembody").replace(/\s+/g, " "), requests.length]);
-      choose("zh-Hant-TW"); dialog.close(); await wait();
+      choose("zh-Hant-TW"); await closed(dialog); await wait();
     }
     return same(got.map((g) => [g[0], g[2]]), Array(3).fill([true, 0])) || (/^Descriptionthe text/.test(got[0][1]) ? "" : got[0][1]) || same([got[1][1], got[2][1]], ["Loading…", "The content of this item could not be loaded."]);
   });
@@ -775,7 +778,7 @@ async function start(tab, project = "") {
     open_("/api/item/1")[0].ok({ ...content(description), events: comments.map((images, i) => event("commented", { id: `e${i + 1}`, text: `Text ${i + 1}`, images, images_unread: 0 })) });
     await drawn();
   }
-  const leaveItem = async () => { answerAtOnce = null; dialog.close(); await wait(); await soon(20); stage.hidden = true; };
+  const leaveItem = async () => { answerAtOnce = null; await closed(dialog); await wait(); await soon(20); stage.hidden = true; };
   await check("pictures: four are shown, the others only after +N, and the focus goes on to the first new one", async () => {
     await withPictures([[image(1)], [1, 2, 3, 4].map((n) => image(n)), Array.from({ length: 10 }, (_, n) => image(n))]);
     const rows = () => [...document.querySelectorAll("#itembody .pictures")].map((row) => [row.querySelectorAll(".thumb:not(.rest)").length, row.querySelector(".rest")?.textContent ?? null]);
@@ -813,7 +816,7 @@ async function start(tab, project = "") {
     const got = [look(), document.querySelectorAll(".nopicture").length], [first, second] = thumbs();
     first.focus(); first.click(); await drawn(); got.push(look()[0], viewer.open, askedFor().length); // still down
     down = false; first.click(); await drawn(); got.push(look()[0], viewer.open, document.activeElement === first, look()[1][0]);
-    second.click(); second.click(); await drawn(); got.push(look()[1].slice(0, 2), viewer.open, large().text); viewer.close(); await wait(); // the second click is one on the small picture again
+    second.click(); second.click(); await drawn(); got.push(look()[1].slice(0, 2), viewer.open, large().text); await closed(viewer); await wait(); // the second click is one on the small picture again
     first.click(); await wait(); got.push(large().text); await leaveItem();
     const later = "現在讀不到，按一下再試", label = (n) => `放大圖片（第 ${n} 張，共 2 張）：shot-${n - 1}.png`;
     return same(got, [[[later, 0, `${later} · shot-0.png`], [later, 0, `${later} · shot-1.png`]], 0, [later, 0, `${later} · shot-0.png`], false, 3,
@@ -836,7 +839,7 @@ async function start(tab, project = "") {
     thumbs()[0].focus(); thumbs()[0].click(); await wait(); await soon(20);
     for (const r of waiting) r.ok({ error: { code: "not_found" } }, 404);
     await until(() => document.querySelectorAll("#itembody .nopicture").length === 2);
-    const got = [document.activeElement.id]; viewer.close(); await wait(); await soon(20);
+    const got = [document.activeElement.id]; await closed(viewer); await wait(); await soon(20);
     got.push(document.activeElement === document.querySelector("#itembody .nopicture"), dialog.open); await leaveItem();
     return same(got, ["pictureclose", true, true]);
   });
@@ -849,7 +852,7 @@ async function start(tab, project = "") {
   await check("pictures: the number of those that were not synced yet", async () => {
     await start("overview"); openItem(1); await wait();
     open_("/api/item/1")[0].ok({ ...content(""), events: [event("commented", { id: "e1", text: "Text", images: [], images_unread: 3 }), event("commented", { text: "of an older service" })] }); await wait();
-    const got = [...document.querySelectorAll(".comments>li")].map((li) => [...li.children].slice(1).map((c) => c.textContent)); dialog.close(); await wait();
+    const got = [...document.querySelectorAll(".comments>li")].map((li) => [...li.children].slice(1).map((c) => c.textContent)); await closed(dialog); await wait();
     return same(got, [["Text", "附圖 3 張，尚未同步"], ["of an older service"]]);
   });
   await check("large picture: names, numbers, arrows in a circle, and the way back to the small one", async () => {
@@ -858,7 +861,7 @@ async function start(tab, project = "") {
     const got = [large().text, large().src === small.querySelector("img").src, document.activeElement.id];
     await key("ArrowRight"); got.push(large().text); await key("ArrowRight"); got.push(large().text, large().src, large().stage);
     byId("pictureback").click(); await wait(); got.push(large().text);
-    viewer.close(); await wait(); await soon(20);
+    await closed(viewer); await wait(); await soon(20);
     got.push(dialog.open, document.activeElement === small, askedFor().length); await leaveItem();
     return same(got, ["shot-2.png第 3 張，共 3 張", true, "pictureclose", "shot-0.png第 1 張，共 3 張", "shot-1.png第 2 張，共 3 張", null, "圖片已不在這台電腦shot-1.png", "shot-0.png第 1 張，共 3 張", true, true, 2]);
   });
@@ -875,7 +878,7 @@ async function start(tab, project = "") {
     byId("pictureplay").click(); await until(() => large().src !== still); got.push(askedFor().at(-1), large().play);
     byId("pictureplay").click(); await wait(); got.push(large().src === still, large().play);
     byId("pictureplay").click(); await wait(); await key("ArrowRight"); got.push(large().play); await key("ArrowLeft"); got.push(large().src === still, large().play);
-    byId("pictureplay").click(); await wait(); viewer.close(); await wait(); await soon(20); got.push(viewer.querySelectorAll("img").length, thumbs()[0].querySelector("img").src === still);
+    byId("pictureplay").click(); await wait(); await closed(viewer); await wait(); await soon(20); got.push(viewer.querySelectorAll("img").length, thumbs()[0].querySelector("img").src === still);
     thumbs()[0].click(); await wait(); await soon(20); got.push(large().src === still, large().play); await leaveItem();
     return same(got, ["GIF", ["e1 0 ", "e1 1 "], 2, "播放", "e1 0 1", "停止", true, "播放", null, true, "播放", 0, true, true, "播放"]);
   });
@@ -889,7 +892,7 @@ async function start(tab, project = "") {
     await withPictures([[image(0)]]); answerAtOnce = null; dialog.close(); openItem(1); await wait(); await idle(30);
     answerAtOnce = (r) => { if (r.url.includes("/api/picture")) r.ok(picture); };
     const stopped = picturesWanted.signal; open_("/api/item/1")[0].ok({ ...content(""), events: [event("commented", { id: "e1", text: "x", images: [image(0)], images_unread: 0 })] });
-    dialog.dispatchEvent(new Event("close")); await drawn();
+    dialog.dispatchEvent(new Event("close")); await drawn(); await until(() => document.querySelector(".thumb img"));
     const got = [stopped.aborted, document.querySelectorAll(".thumb img").length]; await leaveItem();
     return same(got, [false, 1]);
   });
@@ -928,6 +931,116 @@ async function start(tab, project = "") {
     const links = ["未分類", "No project"].map((p) => new URL(projectHref(p), "http://x").searchParams.get("name"));
     choose("zh-Hant-TW");
     return same(options, [["", "All projects"], ["Acorn", "Acorn"], ["No project", "No project"], ["Unknown", "Unknown"], ["未分類", "No project"]]) || same(got, ["1", "2", "3"]) || same(links, ["未分類", "No project"]);
+  });
+
+  // ---- the settings page hides something that stands here
+  const HIDDEN = "Zq7Birch", state_ = (value) => ({ "X-Page-State": value });
+  const secret = () => view({ items: [item(1, "Acorn"), { ...item(2, HIDDEN), title: `${HIDDEN} title`, bot: `${HIDDEN} bot` }], bots: ["Nova", `${HIDDEN} bot`], needs: 1, waits: 1 });
+  let loadedAgain = 0;
+  loadPage = () => { loadedAgain++; };
+  // Runs what with a page full of names. Returns what the page holds afterwards; the page of the tests comes back.
+  async function whileOpen(tab, prepare, what) {
+    const kept = [...document.body.childNodes], steps = [], real = history.replaceState;
+    history.replaceState = (...step) => steps.push(step[2]);
+    loadedAgain = 0;
+    try {
+      await start(tab, HIDDEN);
+      Object.assign(state, { view: secret(), wall: wall(HIDDEN), board: board(HIDDEN, `${HIDDEN} note`), project: HIDDEN, bot: `${HIDDEN} bot` });
+      shownState = "a";
+      render(); showPane(); await prepare?.();
+      const before = document.body.innerHTML.includes(HIDDEN);
+      await what(); await wait();
+      const left = document.body.innerHTML + document.title + document.body.childNodes.length;
+      const late = requests.filter((r) => !r.done).length;
+      for (const r of requests.filter((q) => !q.done)) r.ok(r.url.includes("view") ? secret() : r.url.includes("wall") ? wall(HIDDEN) : r.url.includes("item") ? content(HIDDEN) : r.url.includes("board") ? board(HIDDEN, HIDDEN) : picture, 200, state_("a"));
+      await wait(); await wait();
+      return { before, left, late, after: document.body.innerHTML + document.title, loaded: loadedAgain, kept: JSON.stringify([state.view, state.wall, state.board]) };
+    } finally {
+      history.replaceState = real; leaving = false; document.body.replaceChildren(...kept); for (const d of [viewer, dialog]) await closed(d);
+      await wait(); await start("overview");
+    }
+  }
+  const emptied = (got, late) => (got.before ? "" : "nothing was there before; ") + same([got.left, got.after, got.loaded, got.kept], ["orca-bot-dashboard0", "orca-bot-dashboard", 1, "[null,null,null]"]) + (late == null || got.late === late ? "" : `${got.late} answers were late`);
+  for (const [tab, late] of [["overview", 1], ["wall", 2], ["board", 2]]) {
+    await check(`${tab}: news from the settings page empties it at once, and slow answers of before are never drawn`, async () =>
+      emptied(await whileOpen(tab, async () => { loadView(); await wait(); }, () => settingsNews.onmessage()), late));
+  }
+  await check("an open item, its large picture, and what is on its way for them go, too", async () => {
+    const comment = { id: "c", kind: "commented", text: HIDDEN, images: [{ name: `${HIDDEN}.png`, type: "png" }] };
+    return emptied(await whileOpen("overview", async () => {
+      openItem(2); await wait(); open_("/api/item/2")[0].ok({ ...content(HIDDEN), events: [comment] }, 200, state_("a")); await wait();
+      showPicture(comment, 0, document.querySelector(".thumb")); await wait();
+    }, () => settingsNews.onmessage())) || emptied(await whileOpen("overview", async () => { openItem(2); await wait(); }, () => settingsNews.onmessage()), 1);
+  });
+  await check("a page that the browser brings back loads again, a new one does not", async () => {
+    const shown = (persisted) => () => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted }));
+    const fresh = await whileOpen("wall", null, shown(false));
+    return same([fresh.loaded, fresh.left.includes(HIDDEN)], [0, true]) || emptied(await whileOpen("wall", null, shown(true)));
+  });
+  for (const [name, answer] of [["another state of the page", (r) => r.ok(view(), 200, state_("b"))], ["no settings any more", (r) => r.ok(view())],
+    ["data that cannot be read", (r) => r.ok({ error: { code: "data_not_read" } }, 503)]]) {
+    await check(`an answer with ${name} empties the page`, async () => emptied(await whileOpen("overview", async () => { loadView(); await wait(); }, () => answer(open_("/api/view")[0]))));
+  }
+  await check("the same state, a sync, a locked database and an item that is gone empty nothing", async () => {
+    const got = await whileOpen("overview", async () => { loadView(); await wait(); }, async () => {
+      open_("/api/view")[0].ok(secret(), 200, state_("a")); await wait();
+      for (const [path, body, status] of [["/api/status", { syncing: false }, 200], ["/api/view", { error: { code: "db_not_read" } }, 503], ["/api/item/9", { error: { code: "not_found" } }, 404]]) {
+        getJson(path).catch(() => {}); await wait(); open_(path)[0].ok(body, status); await wait();
+      }
+    });
+    return same([got.loaded, got.left.includes(HIDDEN)], [0, true]);
+  });
+  await check("data that could not be read from the start is said once, and nothing loads again and again", async () => {
+    await start("wall"); Object.assign(state, { view: null, wall: null }); shownState = undefined; loadedAgain = 0;
+    for (let i = 0; i < 3; i++) {
+      loadView(); await wait(); for (const r of requests.filter((q) => !q.done)) r.ok({ error: { code: "data_not_read" } }, 503); await wait();
+      getJson("/api/status"); await wait(); open_("/api/status")[0].ok({ syncing: false }); await wait();
+    }
+    return same([loadedAgain, text("banner"), text("wall")], [0, "現在讀不到資料，這一頁每分鐘會再試一次。", ""]);
+  });
+  await check("the name in the address is no title before the server knows the project", async () => {
+    await start("overview");
+    Object.assign(state, { tab: "board", boardProject: HIDDEN, board: null }); showPane();
+    const got = [text("pagetitle"), document.title];
+    state.board = { ...board(HIDDEN, ""), found: false, columns: undefined }; renderBoard(); got.push(text("pagetitle"), document.title);
+    state.board = board(HIDDEN, "x"); renderBoard(); got.push(text("pagetitle"), document.title);
+    Object.assign(state, { boardProject: "Acorn", board: null }); showPane(); got.push(text("pagetitle")); // the page has it on a card
+    return same(got, ["單一專案", "orca-bot-dashboard · 單一專案", "找不到專案", "orca-bot-dashboard · 找不到專案", HIDDEN, `orca-bot-dashboard · ${HIDDEN}`, "Acorn"]);
+  });
+  await check("with settings, the address of a project that is not there becomes that of the project board", async () => {
+    const got = [], real = history.replaceState;
+    try {
+      for (const headers of [{}, state_("a")]) {
+        await start("board", HIDDEN);
+        shownState = headers["X-Page-State"] ?? null;
+        const steps = []; history.replaceState = (...step) => steps.push(step[2]);
+        fetchBoard(); await wait();
+        open_("/api/board")[0].ok({ now: NOW, project: HIDDEN, found: false, closed: "7", bot: "", projects: ["Acorn"] }, 200, headers); await wait();
+        got.push(steps);
+      }
+    } finally { history.replaceState = real; }
+    return same(got, [[], ["/board"]]);
+  });
+  await check("the range of closed items is the one of the server until the reader chooses, and only a choice is sent", async () => {
+    await start("wall");
+    const asked = (r) => [...r.query.keys()].join();
+    fetchWall(); await wait(); const first = open_("/api/wall")[0]; first.ok(wall("Acorn", "30")); await wait(); renderWall();
+    const got = [asked(first), document.getElementById("wclosed").value];
+    setWallFilter({ wallBot: "Nova" }); await wait(); const bot = open_("/api/wall")[0]; bot.ok(wall("Acorn", "30")); await wait(); got.push(asked(bot), open_("/api/closed").length);
+    setWallFilter({ wallClosed: "all" }); await wait(); const all = open_("/api/wall")[0]; all.ok(wall("Acorn", "all")); await wait();
+    got.push(all.query.get("closed"), open_("/api/closed").length, document.getElementById("wclosed").value);
+    return same(got, ["bot", "30", "bot", 0, "all", 1, "all"]);
+  });
+  await check("a bot whose state is not told has its face and its name, and no state", async () => {
+    await start("wall");
+    state.wall = { ...wall("Acorn"), team: [{ name: "Nova", state: null, number: null, title: null }], live: { good_at: NOW, fresh: true, error: null } }; renderWall();
+    const li = document.querySelector("#wall .team li");
+    return same([li.textContent, li.querySelectorAll(".face").length, li.className, li.querySelector(".doing")], ["Nova", 1, "", null]);
+  });
+  await check("a project without open items can have a lane, with its name alone", async () => {
+    await start("wall");
+    const done = { ...wall("Acorn"), totals: { ...none(0), closed: 1 } }; Object.assign(done.lanes[0], { open: 0, questions: 0 }); state.wall = done; renderWall();
+    return same(document.querySelector("#wall .wgrid:not(.whead) .wname").textContent, "Acorn");
   });
 
   const fails = results.filter((r) => r.bad);

@@ -21,6 +21,7 @@ ENGLISH = {
     "unexpected": "{detail}",
     "db_not_written": "the database could not be written, another program may be using it ({reason})",
     "db_not_read": "The database cannot be read right now, another program may be using it. This page tries again every minute.",
+    "data_not_read": "The data cannot be read right now. This page tries again every minute.",
     "not_found": "There is nothing at this address.",
     "other_host": "Only the addresses 127.0.0.1 and localhost are allowed.",
     "other_site": "Requests from other websites are refused.",
@@ -38,6 +39,14 @@ ENGLISH = {
     "ini_empty": "there are no projects under [{section}]",
     "ini_encoding": "the file is not in UTF-8; save it again as UTF-8",
     "ini_unreadable": "the file cannot be opened ({reason})",
+    # settings.json; only the settings page shows these
+    "settings_gone": "the file settings.json is gone, although settings were saved before",
+    "settings_unreadable": "the file settings.json cannot be opened ({reason})",
+    "settings_syntax": "line {line} of settings.json is not valid JSON",
+    "settings_invalid": "a value in the settings is not allowed ({where})",
+    "settings_changed": "The settings, projects.ini or the projects have changed in the meantime. Nothing was saved.",
+    "settings_not_written": "the settings could not be saved ({reason})",
+    "settings_request": "This request to save settings is not allowed.",
 }
 OLD_TEXT = "old_text"  # a sentence that an older version stored, in Chinese
 

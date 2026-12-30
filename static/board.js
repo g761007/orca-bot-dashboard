@@ -12,13 +12,24 @@ const BOARD_SHORTCUTS = 3;
 const projectHref = (name) => `/project?${new URLSearchParams({ name })}`;
 const projectFromUrl = () => (tabFromPath() === "board" ? new URLSearchParams(location.search).get("name") || "" : "");
 
+// The address can name a project that is not there, so its name is a title only once the server knows it.
+function boardTitle() {
+  const name = state.boardProject, found = state.board?.found;
+  return found ?? state.view?.items.some((r) => r.projects.includes(name)) ? projectName(name) : t(found === false ? "page.not_found" : "page.project");
+}
+
 let boardRequests = 0;
 async function fetchBoard() {
   const mine = ++boardRequests, { boardProject: name, wallClosed: closed, wallBot: bot } = state;
   let board;
-  try { board = await getJson(`/api/board?${new URLSearchParams({ name, closed, bot })}`); } catch (e) { board = { failed: true }; }
+  try { board = await getJson(`/api/board?${wallQuery({ name, closed, bot })}`); } catch (e) { board = { failed: true }; }
   // Ignore a late answer or failure, also one to the same question.
   if (mine === boardRequests && name === state.boardProject && closed === state.wallClosed && bot === state.wallBot) state.board = board;
+  // With settings, no address of the browser and no message goes on naming what may be hidden.
+  if (board === state.board && board.found === false && shownState) {
+    history.replaceState(null, "", "/board");
+    route();
+  }
 }
 
 // ---------------------------------------------------------------- render
@@ -75,7 +86,7 @@ function renderBoard() {
   if (state.tab !== "board") return; // left while the answer was on its way
   const b = state.board, box = $("board"), name = state.boardProject;
   renderWallFilters();
-  showTitle(b?.found === false ? t("page.not_found") : projectName(name) || t("page.project"));
+  showTitle(boardTitle());
   if (b?.projects) renderProjectTabs(b.projects, name);
   else { $("ptabs").innerHTML = ""; delete $("ptabs").dataset.key; }
   $("projectinfo").innerHTML = "";

@@ -45,7 +45,7 @@ def forms(entry):
 LANGUAGES = load()
 EN, JA, ZH = (LANGUAGES[tag]["words"] for tag in ("en", "ja", "zh-Hant-TW"))
 SCRIPTS = {n: read(n) for n in sorted(os.listdir(STATIC)) if n.endswith(".js")}
-PAGE = read("index.html")
+PAGES = {n: read(n) for n in ("index.html", "settings.html")}
 
 
 class WordsTest(unittest.TestCase):
@@ -81,7 +81,8 @@ class WordsTest(unittest.TestCase):
 
     def test_nothing_is_left_untranslated(self):
         same = {"common.names", "status.in_progress", "period.day", "period.week", "period.month", "trend.period", "trend.pair",
-                "projects.none", "item.description", "item.changed", "item.other_site", "server.unexpected", "chart.value", "chart.tip", "picture.stop"}
+                "projects.none", "item.description", "item.changed", "item.other_site", "server.unexpected", "chart.value", "chart.tip", "picture.stop",
+                "page.settings", "settings.in_use", "settings.no_group", "settings.counting", "settings.items", "settings.move_yes"}
         self.assertEqual({k for k in JA if JA[k] == ZH[k]} - same, set())
         self.assertEqual({k for k in ZH if KANA_RE.search(ZH[k])}, set())
         for key, text in JA.items():
@@ -92,7 +93,7 @@ class WordsTest(unittest.TestCase):
 
     def test_every_key_is_used_and_every_used_key_exists(self):
         areas = {key.split(".")[0] for key in EN}
-        used = set(re.findall(r'data-t(?:-label)?="([^"]+)"', PAGE))
+        used = set(re.findall(r'data-t(?:-label|-tip)?="([^"]+)"', "".join(PAGES.values())))
         for script in SCRIPTS.values():
             used |= {k for k in re.findall(r'["\'`]([a-z]+\.[a-z0-9_]+)["\'`]', script) if k.split(".")[0] in areas}
         built = {m for script in SCRIPTS.values() for m in re.findall(r"`(\w+)\.\$\{", script)}
@@ -109,7 +110,7 @@ class WordsTest(unittest.TestCase):
             self.assertEqual(EN["server." + code], text)  # the terminal and the page say the same
 
     def test_no_words_stand_outside_the_word_files(self):
-        page = re.sub(r"<noscript>.*?</noscript>|<!--.*?-->|<script.*?</script>|<title>.*?</title>", "", PAGE, flags=re.S)
+        page = re.sub(r"<noscript>.*?</noscript>|<!--.*?-->|<script.*?</script>|<title>.*?</title>", "", "".join(PAGES.values()), flags=re.S)
         texts = {t.strip() for t in re.findall(r">([^<]*)<", page)} - {"", "&emsp;", "orca-bot-dashboard", "PR", "‹", "›", "✕"}
         self.assertEqual(texts, set())
         self.assertEqual(re.findall(r'(?:aria-label|title|alt)="[^"]', page), [])
@@ -121,11 +122,12 @@ class WordsTest(unittest.TestCase):
             self.assertEqual(CJK_RE.findall(script), [], name)
 
     def test_the_page_loads_every_language(self):
-        loaded = re.findall(r'src="/static/words/([\w-]+)\.js"', PAGE)
-        self.assertEqual(loaded, ["zh-Hant-TW", "en", "ja"])  # the order of the menu
-        self.assertEqual(set(loaded), set(LANGUAGES))
-        for tag in loaded:
-            self.assertIn('lang="%s"' % tag, re.search("<noscript>.*?</noscript>", PAGE, re.S).group())
+        for name, page in PAGES.items():
+            loaded = re.findall(r'src="/static/words/([\w-]+)\.js"', page)
+            self.assertEqual(loaded, ["zh-Hant-TW", "en", "ja"], name)  # the order of the menu
+            self.assertEqual(set(loaded), set(LANGUAGES))
+            for tag in loaded:
+                self.assertIn('lang="%s"' % tag, re.search("<noscript>.*?</noscript>", page, re.S).group(), name)
 
 
 class PageNamesTest(unittest.TestCase):
@@ -139,7 +141,7 @@ class PageNamesTest(unittest.TestCase):
         """Everything of the interface and the documents that a reader sees, by its place."""
         found = {(tag, key): " ".join(forms(entry)) for tag, language in LANGUAGES.items() for key, entry in language["words"].items()}
         found.update(ENGLISH)
-        found.update((name, document(name)) for name in [*self.READMES.values(), "docs/DESIGN.md", "projects.example.ini", "static/index.html"])
+        found.update((name, document(name)) for name in [*self.READMES.values(), "docs/DESIGN.md", "projects.example.ini", "static/index.html", "static/settings.html"])
         return found
 
     def test_the_old_names_are_gone(self):
@@ -164,7 +166,8 @@ class PageNamesTest(unittest.TestCase):
     def test_the_documents_use_the_names_of_the_pages(self):
         for tag, name in self.READMES.items():
             headings = re.findall(r"^### (.+?)[,，、] ?`/(\w+)", document(name), re.M)
-            self.assertEqual([h for h in headings if h[1]], [(self.ALL[tag], "board"), (self.ONE[tag], "project")], name)
+            settings = LANGUAGES[tag]["words"]["page.settings"]
+            self.assertEqual([h for h in headings if h[1]], [(self.ALL[tag], "board"), (self.ONE[tag], "project"), (settings, "settings")], name)
         for names in (self.ALL, self.ONE):
             self.assertIn("| %s | %s | %s |" % (names["en"], names["zh-Hant-TW"], names["ja"]), document("docs/DESIGN.md"))
 

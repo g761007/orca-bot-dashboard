@@ -216,14 +216,23 @@ def build_questions(data, now, project_map):
     return {"questions": sum(r["questions"] for r in rows), "items": sum(not r["questions"] for r in rows), "rows": rows}
 
 
-def build_team(data, now, project_map):
-    """One row per bot that Orca has today: what it does, and with which item."""
+def build_team(data, now, project_map, chosen=False):
+    """One row per bot that Orca has today: what it does, and with which item.
+
+    chosen: only some projects are shown. A bot then has no state unless its worker is busy with an
+    item that is shown: "at work" or "idle" could speak of another one.
+    """
     mine = {}
     for it in sorted(data["items"], key=lambda i: -(i.get("last_activity_at") or 0)):
         mine.setdefault(it.get("bot"), {}).setdefault(it.get("status"), []).append(it)
     team, bots = [], bot_order(data["bots_now"], ())
     for bot in bots:
         items = mine.get(bot, {})
+        if chosen:
+            item = next((i for i in items.get("in_progress", ()) if i["number"] in now["steps"]), None)
+            team.append({"name": bot, "state": "working" if item else None, "number": item and item["number"],
+                         "title": item and _short(item, project_map)})
+            continue
         busy = [i for i in items.get("in_progress", ()) if i["number"] in now["steps"]] or items.get("in_progress") or []
         if items.get("needs_you"):
             state, item = "needs_you", items["needs_you"][0]
@@ -234,14 +243,14 @@ def build_team(data, now, project_map):
         else:
             state, item = ("unknown" if not now["known"] else "idle" if bot in now["seen"] else "asleep"), None
         team.append({"name": bot, "state": state, "number": item and item["number"], "title": item and _short(item, project_map)})
-    return sorted(team, key=lambda r: TEAM_ORDER.index(r["state"]))
+    return sorted(team, key=lambda r: (*TEAM_ORDER, None).index(r["state"]))
 
 
-def add_to_wall(wall, data, live, project_map):
+def add_to_wall(wall, data, live, project_map, chosen=False):
     """Put the above into the answer for the project board."""
     now = live.now
     wall["asks"] = build_questions(data, now, project_map)
-    wall["team"] = build_team(data, now, project_map)
+    wall["team"] = build_team(data, now, project_map, chosen)
     wall["live"] = {"good_at": live.good_at, "fresh": live.is_fresh(), "error": live.error and live.error.data()}
     for lane in wall["lanes"]:
         for row in lane["cells"]["in_progress"]["items"]:
