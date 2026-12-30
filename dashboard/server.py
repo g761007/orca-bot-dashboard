@@ -316,10 +316,10 @@ def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH, now_live=Non
                 # The query goes along as it came, but never as anything else than printable ASCII.
                 query = quote(url.query, safe=string.punctuation, encoding="latin-1")
                 return self._send(302, b"", "text/plain; charset=utf-8", [("Location", "/board" + (query and "?" + query))])
+            if url.path.startswith("/api/item/"):  # first, because it is in the table without a number
+                return self._item(url.query, url.path[len("/api/item/"):])
             if url.path in self.GET:
                 return self.GET[url.path](self, url.query)
-            if url.path.startswith("/api/item/"):
-                return self._item(url.query, url.path[len("/api/item/"):])
             name = "index.html" if url.path in ("/", "/index.html", "/board", "/project") else \
                 "settings.html" if url.path == "/settings" else url.path.lstrip("/")
             if name.startswith("static/"):

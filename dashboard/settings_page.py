@@ -155,7 +155,8 @@ def save(owner_settings, connect, request):
 
     With try it saves nothing and returns what would change, see Page.compare().
     """
-    if type(request) is not dict or set(request) - {"start_over", "try"} != {"base", "settings"}:
+    if type(request) is not dict or set(request) - {"start_over", "try"} != {"base", "settings"} \
+            or type(request.get("try", False)) is not bool:  # else what was meant as a try would be saved
         raise SettingsError("settings_invalid", where="request")
     with owner_settings.only_writer():
         conn = connect()

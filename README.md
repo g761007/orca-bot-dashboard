@@ -177,7 +177,9 @@ Cedar =
 
 A view of your own (saved in `settings.json`) leaves projects out of the pages. It is made for showing the pages to others and is no access control: every program and account on this computer can still read all names, and whoever sits in front of it can switch the view.
 
-- Look at the main pages once yourself before you show them. Names are found by their spelling, so a nickname, a misspelt name or a name inside a picture is not noticed. A bot that commented on an item that is shown is still named there.
+- Look at the main pages once yourself before you show them. Names are found by their spelling, so a nickname, a misspelt name or a name inside a picture is not noticed. The address of a repository in a comment is still shown, too, when no project is registered with that repository. A bot that commented on an item that is shown is still named there.
+- After you switch the view, reload the pages in any other browser. Until then they can still show what they had.
+- Do not merge a private project into one that you show to others. Its name stays in the full titles of items, in links to pull requests and in comments.
 - Your browser may suggest addresses and titles of pages you opened before. Use a separate browser profile to show the pages.
 - When you move to another computer or folder, copy `settings.json` together with `projects.ini` and `data/`. Without both, everything is shown.
 - An older version of the program does not know the file and shows everything.
@@ -196,8 +198,8 @@ How the pages are designed, which files hold the colours and the words, and how 
 
 - **The orca command was not found:** start it with `make start ORCA_BIN=/path/to/orca`.
 - **The last sync failed:** usually Orca is not running. The page keeps showing the last good data. Open Orca and reload the page, or run `make sync` to see the message.
-- **There is a problem in projects.ini:** fix the line named in the message, save and reload.
-- **The data cannot be read right now:** often `settings.json` is damaged or missing, or in a view of your own `projects.ini` has a mistake. The settings page says which and lets you repair it. Until then nothing is shown.
+- **There is a problem in projects.ini:** fix the line named in the message in the file yourself, save and reload. The settings page never changes this file. With a view of your own nothing is shown until then; switch to **All** to see the overview meanwhile.
+- **The data cannot be read right now:** often `settings.json` is damaged or missing, or in a view of your own `projects.ini` has a mistake. The settings page says which. It can replace `settings.json`, but a mistake in `projects.ini` you have to fix in the file yourself, or you switch to **All**. Until then nothing is shown.
 - **… could not be loaded:** the dashboard is not running, or it was updated but not restarted. Restart it and reload.
 - **Project not found:** the project was renamed or removed in `projects.ini`. Open it again from the project board.
 - **A bot does not show my picture:** the file name must be exactly the bot's name, with the same capital letters, and the file a real PNG, JPEG or WebP of at most 2 MB. Reload the page after adding it.

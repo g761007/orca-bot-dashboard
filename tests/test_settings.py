@@ -102,6 +102,24 @@ class SaveTest(SaveSite):
         self.assertEqual(answer["after"]["projects"][ids["Fern"]], 11)  # 1, 2, 9, 12, 13 and 16 to 21
         self.assertFalse(os.path.exists(self.settings.path))
 
+    def test_all_can_be_chosen_while_projects_ini_is_broken(self):
+        self.save(self.group_two)
+        self.put(self.ini, b"[projects]\n broken\n")
+        self.assertEqual(self.ask("/api/view")[0], 503)
+        self.assertEqual(self.save(lambda doc, *_: doc.update(active="all"))[0], 200)
+        self.assertEqual(len(self.numbers()), ALL_ITEMS)
+        self.put(self.ini, INI.encode())
+        self.save(lambda doc, *_: doc.update(active="v1"))
+        self.assertEqual(self.numbers(), list(SHOWN))
+
+    def test_a_try_is_true_or_false_and_nothing_else(self):
+        """Else a page that means a try would save."""
+        for value in (1, 0, "true", "", None, [], {}):
+            self.assertEqual(self.save(self.group_two, **{"try": value}), (400, {"error": {"code": "settings_invalid", "where": "request"}}), value)
+            self.assertFalse(os.path.exists(self.settings.path))
+        self.assertEqual(self.save(self.group_two, **{"try": False})[0], 200)
+        self.assertEqual(self.file()["active"], "v1")
+
     def test_a_damaged_file_is_replaced_only_on_purpose(self):
         self.save(self.group_two)
         self.put(self.settings.path, b'{\n "active": all')

@@ -563,7 +563,7 @@ class ItemApiTest(unittest.TestCase):
         self.assertIsNone(c["links"][0]["url"])
 
     def test_unknown_or_malformed_item_is_404(self):
-        for path in ("/api/item/999", "/api/item/abc", "/api/item/-1", "/api/item/%D9%A1"):
+        for path in ("/api/item/", "/api/item/999", "/api/item/abc", "/api/item/-1", "/api/item/%D9%A1"):
             with self.assertRaises(urllib.error.HTTPError) as cm:
                 self.get(path)
             self.assertEqual(cm.exception.code, 404, path)

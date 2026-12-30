@@ -557,7 +557,7 @@ async function check(name, fn) {
     const sent = await accept();
     return (/Moss 8 items.*Fern · Garden · 12 items/.test(choice[0]) ? "" : choice[0]) || same([one, choice[1], choice[2], during], [false, "p1", null, [true, "✓ Saved", 0]]) ||
       same([tried.sent.try, tried.sent.settings.projects.map((p) => p.into), sofar], [true, [null, "p1", null, null, null], 2]) ||
-      (/Moss → Fern8 items \+ 12 items − 2 in both = 18 items/.test(words) && /“Work” hides “Moss” now\. “Work” will show 8 more items\. 2 of them are in both/.test(words) && /1 more comment/.test(words) ? "" : words) ||
+      (/Moss → Fern8 items \+ 12 items − 2 in both = 18 items/.test(words) && /“Work” hides “Moss” now\. “Work” will show 8 more items\. 2 of them are in both/.test(words) && /1 more comment/.test(words) && /comments still say “Moss”/.test(words) ? "" : words) ||
       same([sent.try, sent.settings.projects[1], $("ask").open, listed(), state.picked.size, document.activeElement.dataset.fk, posted],
         [undefined, { id: "p2", group: "g1", into: "p1" }, false, ["p1", "p3", "p4"], 0, "unfold|p1", ["changed"]]);
   });
@@ -625,8 +625,24 @@ async function check(name, fn) {
     press("done");
     const sent = await accept();
     return same(closed, [["p1", "p3"], false, "1 merged", "false"]) || same(open, ["true", true, "unfold|p1"]) || same([tried.sent.try, tried.sent.settings.projects[1].into], [true, null]) ||
-      (/Fern 18 items → Fern 12 items, Moss 8 items.*in “Garden”.*“Work” will show 8 items less/.test(words) ? "" : words) ||
+      (/Fern 18 items → Fern 12 items, Moss 8 items.*in “Garden”.*“Work” will show 8 items less/.test(words) && !/Other merged/.test(words) ? "" : words) ||
       same([sent.settings.projects[1], sent.settings.views[0].hidden, listed(), document.activeElement.dataset.fk], [{ id: "p2", group: "g1", into: null }, ["p2"], ["p1", "p2", "p3"], "pick|p2"]);
+  });
+
+  await check("what was merged earlier stays when one of a chain is separated, and a name in the questions is no HTML", async () => {
+    await fresh(settings({ projects: [project("p1", "Fern", "g1"), project("p2", "<b>Moss</b>", "g1", { into: "p1" }), project("p3", "Oak", "g2", { into: "p1" }), project("p4", "<i>Pine</i>")] }));
+    press("unfold|p1");
+    press("separate|p2");
+    next().ok(counted({}, {}));
+    await wait();
+    const words = text("ask");
+    closeDialog();
+    for (const id of ["p1", "p4"]) press(`pick|${id}`);
+    press("merge|");
+    press("done");
+    next().ok(counted({}, {}));
+    await wait();
+    return (/Other merged projects stay in “Fern”/.test(words) ? "" : words) || (/still say “<i>Pine<\/i>”/.test(text("ask")) && !$("ask").querySelector("i") ? "" : $("ask").innerHTML);
   });
 
   await check("a file that cannot be used is replaced only after a question", async () => {
