@@ -2,6 +2,7 @@
 import json
 import mimetypes
 import os
+import re
 import socket
 import sqlite3
 import string
@@ -10,7 +11,7 @@ from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlparse
 
-from . import avatars, board, live, metrics, priority, projects, store, sync, wall
+from . import avatars, board, live, metrics, pictures, priority, projects, store, sync, wall
 from .messages import Problem
 
 HOST = "127.0.0.1"
@@ -117,9 +118,22 @@ def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH, now_live=Non
             self.end_headers()
             self.wfile.write(body)
 
+        def _item(self, number):
+            """What is stored about an item, or None when there is nothing to show. Its texts and its
+            pictures both come through here, so whether an item can be seen is decided in one place."""
+            if not (number.isascii() and number.isdigit() and len(number) <= 18):  # what SQLite can hold
+                return None
+            conn = store.connect_readonly(db_path)
+            try:
+                return store.load_item_content(conn, int(number))
+            finally:
+                conn.close()
+
         def do_GET(self):
             try:
                 self._answer_get()
+            except ConnectionError:  # the page does not want the rest any more
+                self.close_connection = True
             except sqlite3.Error as e:  # locked, deleted or damaged; the page shows the message
                 log("The database cannot be read: %s" % e)
                 self._fail(503, "db_not_read")
@@ -171,17 +185,18 @@ def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH, now_live=Non
                 finally:
                     conn.close()
             if url.path.startswith("/api/item/"):
-                num = url.path[len("/api/item/"):]
-                if not (num.isascii() and num.isdigit() and len(num) <= 18):  # what SQLite can hold
-                    return self._fail(404, "not_found")
-                conn = store.connect_readonly(db_path)
-                try:
-                    content = store.load_item_content(conn, int(num))
-                finally:
-                    conn.close()
+                content = self._item(url.path[len("/api/item/"):])
                 if content is None:
                     return self._fail(404, "not_found")
-                return self._send(200, content)
+                return self._send(200, pictures.for_page(content))
+            if url.path == "/api/picture":  # the n-th of a comment; which file that is, only the database says
+                q = {k: v[0] for k, v in parse_qs(url.query).items()}
+                content, n = self._item(q.get("item", "")), q.get("n", "")
+                image = pictures.find(content, q.get("comment"), int(n)) if content and re.fullmatch("[0-9]{1,4}", n) else None
+                picture = image and pictures.load(image, play=q.get("play") == "1")
+                if not picture:
+                    return self._fail(404, "not_found")
+                return self._send(200, picture[1], picture[0])
             if url.path == "/api/avatar":  # a query, so that any bot name works
                 name = (parse_qs(url.query).get("name") or [""])[0]
                 conn = store.connect_readonly(db_path)

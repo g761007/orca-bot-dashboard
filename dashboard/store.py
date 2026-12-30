@@ -3,7 +3,8 @@
 Only what the page needs is stored. Item titles and content (description,
 done-means, links, status notes, comments) are kept so they survive Orca
 pruning; they are masked with privacy.mask_text before they get here. No message text and no
-internal ids (message ids are kept as a one-way hash for upserts).
+internal ids (message ids are kept as a one-way hash for upserts). Pictures stay where Orca has
+them; pictures.py says what is stored of them.
 """
 import json
 import os
@@ -11,6 +12,7 @@ import shlex
 import sqlite3
 from urllib.parse import quote
 
+from . import pictures
 from .privacy import mask_text
 
 # Raise this when privacy.py gets new rules: every database is then masked again, once.
@@ -41,6 +43,7 @@ CREATE TABLE IF NOT EXISTS items (
   done_means TEXT,              -- masked
   links TEXT,                   -- masked JSON list of {kind, label, url, state}
   content_synced INTEGER NOT NULL DEFAULT 0,  -- 1 once all events were re-read with text
+  pictures_tried_at INTEGER,    -- when the pictures of older comments could not be read for the first time
   first_seen INTEGER NOT NULL,
   last_seen INTEGER NOT NULL
 );
@@ -54,6 +57,7 @@ CREATE TABLE IF NOT EXISTS events (
   to_status TEXT,
   author TEXT,                  -- bot name, 擁有者, or actor kind
   text TEXT,                    -- masked comment text or status note
+  images TEXT,                  -- JSON list of {file, name, bytes}, name masked; NULL = never asked for
   PRIMARY KEY (item_number, event_id)
 );
 CREATE TABLE IF NOT EXISTS messages (
@@ -82,8 +86,8 @@ CREATE TABLE IF NOT EXISTS syncs (
 # Columns added after v1; existing databases get them via ALTER TABLE.
 _ADDED_COLUMNS = {
     "items": [("description", "TEXT"), ("done_means", "TEXT"), ("links", "TEXT"),
-              ("content_synced", "INTEGER NOT NULL DEFAULT 0")],
-    "events": [("author", "TEXT"), ("text", "TEXT")],
+              ("content_synced", "INTEGER NOT NULL DEFAULT 0"), ("pictures_tried_at", "INTEGER")],
+    "events": [("author", "TEXT"), ("text", "TEXT"), ("images", "TEXT")],
 }
 
 
@@ -91,7 +95,7 @@ _ADDED_COLUMNS = {
 # pull requests, statuses and message types are stored as they are.
 _MASKED_COLUMNS = {
     "items": ("title", "description", "done_means", "links"),
-    "events": ("author", "text"),
+    "events": ("author", "text", "images"),
     "syncs": ("error",),
 }
 
@@ -161,14 +165,15 @@ def upsert_item(conn, row, now):
 
 def _mask_json(stored):
     """The links and the error of a sync are JSON, a list of objects, so their texts are masked one by
-    one. As in sync.parse_links, an address that would have to be masked is no address any more."""
+    one, and so are the pictures of a comment, whose file has to stay as it is to be found.
+    As in sync.parse_links, an address that would have to be masked is no address any more."""
     try:
         rows = json.loads(stored)
     except ValueError:
         rows = None
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         return mask_text(stored)  # an error that an older version stored as a sentence
-    masked = [{key: value if not isinstance(value, str) or mask_text(value) == value
+    masked = [{key: value if not isinstance(value, str) or key == "file" or mask_text(value) == value
                else None if key == "url" else mask_text(value) for key, value in row.items()} for row in rows]
     return stored if masked == rows else json.dumps(masked, ensure_ascii=False)
 
@@ -195,7 +200,7 @@ def mask_stored_texts(conn):
                     seen += 1
                     for column in columns:
                         old = row[column]
-                        new = old and (_mask_json(old) if column in ("links", "error") else mask_text(old))
+                        new = old and (_mask_json(old) if column in ("links", "error", "images") else mask_text(old))
                         if new != old:
                             conn.execute("UPDATE %s SET %s=? WHERE rowid=?" % (table, column), (new, row["id"]))
                             changed += 1
@@ -234,24 +239,52 @@ def item_sync_state(conn, number):
 
 
 def insert_events(conn, number, events):
-    """Insert new events; for known ones only fill in author/text (backfill)."""
+    """Insert new events; for known ones only fill in author, text and pictures (backfill)."""
     added = 0
     for e in events:
         cur = conn.execute(
             """INSERT OR IGNORE INTO events(item_number, event_id, kind, actor_kind, at,
-                 from_status, to_status, author, text) VALUES(?,?,?,?,?,?,?,?,?)""",
+                 from_status, to_status, author, text, images) VALUES(?,?,?,?,?,?,?,?,?,?)""",
             (number, e["event_id"], e["kind"], e["actor_kind"], e["at"],
-             e["from_status"], e["to_status"], e.get("author"), e.get("text")),
+             e["from_status"], e["to_status"], e.get("author"), e.get("text"), e.get("images")),
         )
         if cur.rowcount:
             added += 1
         else:
             conn.execute(
-                "UPDATE events SET author=COALESCE(?, author), text=COALESCE(?, text) "
-                "WHERE item_number=? AND event_id=?",
-                (e.get("author"), e.get("text"), number, e["event_id"]),
+                "UPDATE events SET author=COALESCE(?, author), text=COALESCE(?, text), "
+                "images=COALESCE(NULLIF(?, '[]'), images, ?) WHERE item_number=? AND event_id=?",
+                (e.get("author"), e.get("text"), e.get("images"), e.get("images"), number, e["event_id"]),
             )
     return added
+
+
+def comments_without_pictures(conn):
+    """{item number: {comments: {event id: number of pictures}, last_event_id, tried_at}}
+
+    An older version stored only how many there are, as a line in the text. This also finds the
+    comments it adds when it runs again for a while.
+    """
+    out = {}
+    for r in conn.execute(
+        "SELECT number, item_last_event_id, pictures_tried_at, event_id, text FROM events JOIN items ON number=item_number "
+        "WHERE kind='commented' AND images IS NULL AND text LIKE '%張，未保存）' ORDER BY number"
+    ):
+        count = pictures.count_line(r["text"])[1]
+        if count:
+            item = out.setdefault(r["number"], {"comments": {}, "last_event_id": r["item_last_event_id"],
+                                                "tried_at": r["pictures_tried_at"]})
+            item["comments"][r["event_id"]] = count
+    return out
+
+
+def set_pictures(conn, number, images):
+    conn.executemany("UPDATE events SET images=? WHERE item_number=? AND event_id=?",
+                     [(value, number, event_id) for event_id, value in images.items()])
+
+
+def mark_pictures_tried(conn, number, now):
+    conn.execute("UPDATE items SET pictures_tried_at=COALESCE(pictures_tried_at, ?) WHERE number=?", (now, number))
 
 
 def mark_events_read(conn, number, last_event_id, cursor):
@@ -339,7 +372,10 @@ def is_bot(conn, name):
 
 
 def load_item_content(conn, number):
-    """Stored content of one item for the detail view, or None if unknown."""
+    """Stored content of one item for the detail view, or None if unknown.
+
+    The images are for pictures.py: they name files, which no page may see.
+    """
     r = conn.execute(
         "SELECT number, description, done_means, links, content_synced FROM items WHERE number=?",
         (number,),
@@ -348,8 +384,8 @@ def load_item_content(conn, number):
         return None
     d = dict(r)
     d["links"] = json.loads(d["links"]) if d["links"] else None
-    d["events"] = [dict(e) for e in conn.execute(
-        "SELECT kind, actor_kind, at, author, from_status, to_status, text FROM events "
+    d["events"] = [dict(e, images=json.loads(e["images"]) if e["images"] else None) for e in conn.execute(
+        "SELECT event_id AS id, kind, actor_kind, at, author, from_status, to_status, text, images FROM events "
         "WHERE item_number=? ORDER BY at, event_id", (number,),
     )]
     return d
