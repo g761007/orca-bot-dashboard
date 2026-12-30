@@ -487,7 +487,8 @@ class SizeTest(Case):
                 ("the picture in a frame of a WebP", self.webp(small, self.vp8l(self.BIG), small), False),
                 ("a second size in a JPEG", _jpeg(small, self.BIG), False),
                 ("a size behind bytes that a browser skips", _jpeg(self.BIG, between=b"\0"), False),
-                ("the same behind bytes that say nothing", _jpeg(self.BIG, between=b"\xff\xff\xff"), False)):
+                ("the same behind bytes that say nothing", _jpeg(self.BIG, between=b"\xff\xff\xff"), False),
+                ("a size inside a part that is none for a browser", _jpeg(small, between=b"\xff\0\0\x0f" + _jpeg(self.BIG)[20:33]), False)):
             with self.subTest(name=name):
                 self.assertFalse(self.shown(content, play=True))
                 self.assertEqual(self.shown(content), moves)  # the first frame alone can be fine

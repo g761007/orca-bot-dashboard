@@ -221,7 +221,7 @@ def _jpeg_sizes(d):
         marker = d[at]
         if marker == 0xDA:  # the picture itself begins
             return
-        if marker == 1 or 0xD0 <= marker <= 0xD9:
+        if marker <= 1 or 0xD0 <= marker <= 0xD9:
             raise ValueError
         if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
             yield _big(d, at + 6, 2), _big(d, at + 4, 2)
