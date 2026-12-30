@@ -404,14 +404,18 @@ class LeakTest(LiveCase):
 
 class DatabaseTest(LiveCase):
     def test_the_tables_are_the_same_as_before(self):
-        """Nothing new is stored, so older versions of the program can go on with the file."""
+        """Looking for news stores nothing of its own. The pictures of comments added one column to each of two
+        tables, which may stay empty, so older versions of the program can go on with the file."""
         self.sync()
         self.look()
         conn = sqlite3.connect(self.db)
         self.addCleanup(conn.close)
         columns = {t: [r[1] for r in conn.execute("PRAGMA table_info(%s)" % t)] for (t,) in
                    conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
-        self.assertEqual({t: len(c) for t, c in columns.items()}, {"bots": 3, "items": 18, "events": 9, "messages": 9, "syncs": 8})
+        self.assertEqual({t: len(c) for t, c in columns.items()}, {"bots": 3, "items": 19, "events": 10, "messages": 9, "syncs": 8})
+        for table, column in (("items", "pictures_tried_at"), ("events", "images")):
+            required = {r[1]: r[3] for r in conn.execute("PRAGMA table_info(%s)" % table)}
+            self.assertEqual(required[column], 0, column)
 
 
 if __name__ == "__main__":
