@@ -5,29 +5,36 @@
 
 const FIRST_PICTURES = 4; // shown before "+N"
 const viewer = document.getElementById("picture");
-const loadedPictures = new Map(); // what was asked for -> promise of an object URL, or of null
+const loadedPictures = new Map(); // what was asked for -> promise of what fetchPicture() gives
 let picturesWanted = new AbortController(), picturesInSight = null;
 
 function commentPicture(comment, n, play) {
   const query = new URLSearchParams({ item: shownItem.row.number, comment, n, ...(play ? { play: 1 } : {}) });
   const key = String(query);
-  if (!loadedPictures.has(key)) loadedPictures.set(key, fetchPicture(key, picturesWanted.signal));
+  if (!loadedPictures.has(key)) {
+    const loaded = fetchPicture(key, picturesWanted.signal);
+    loadedPictures.set(key, loaded);
+    loaded.then((url) => { if (url === undefined && loadedPictures.get(key) === loaded) loadedPictures.delete(key); }); // to be asked for again
+  }
   return loadedPictures.get(key);
 }
 
-// Decoded before anything is shown, so a broken file never leaves a hole.
+// An object URL; null when there is no such picture; undefined when that cannot be said right now, because
+// the service or its database does not answer. Decoded first, so a broken file never leaves a hole.
 async function fetchPicture(query, signal) {
-  let url = null;
+  let url;
   try {
     const res = await fetch(`/api/picture?${query}`, { signal });
-    if (!res.ok) return null;
+    if (!res.ok) return res.status === 404 ? null : undefined;
     url = URL.createObjectURL(await res.blob());
+  } catch (e) { return undefined; }
+  try {
     const img = new Image();
     img.src = url;
     await img.decode();
     return url;
   } catch (e) {
-    if (url) URL.revokeObjectURL(url);
+    URL.revokeObjectURL(url);
     return null;
   }
 }
@@ -46,8 +53,9 @@ function forgetPictures() {
 function goneNode(image) {
   const box = node("div", "nopicture", t("picture.gone"));
   if (image.name) {
-    const name = ownNode("small", null, image.name);
+    const name = ownNode("small", null, image.name), [, start, end] = /^(.*?)(.{0,4}\.[^.]{1,5}|.{0,4})$/su.exec(name.textContent);
     name.title = name.textContent;
+    name.replaceChildren(node("span", null, start), node("span", null, end)); // a long name is cut before its end
     box.append(name);
   }
   return box;
@@ -67,24 +75,34 @@ function whenInSight(el, load) {
 function smallPicture(comment, n) {
   const image = comment.images[n], li = node("li");
   if (!image.type) { li.append(goneNode(image)); return li; }
-  const button = node("button", "thumb");
-  button.setAttribute("aria-label", t(image.moving ? "picture.open_moving" : "picture.open", { n: n + 1, of: comment.images.length, name: ownText(image.name) }));
+  const button = node("button", "thumb"), open = () => showPicture(comment, n, button);
+  const opens = () => { // what a click does, unless the picture could not be read
+    button.setAttribute("aria-label", t(image.moving ? "picture.open_moving" : "picture.open", { n: n + 1, of: comment.images.length, name: ownText(image.name) }));
+    button.onclick = open;
+  };
   if (image.moving) button.append(node("span", "moves", { png: "APNG", webp: "WebP" }[image.type] ?? "GIF"));
-  button.onclick = () => showPicture(comment, n, button);
-  whenInSight(button, async () => {
+  const load = async () => {
     const url = await commentPicture(comment.id, n);
     if (!button.isConnected) return; // drawn anew, or another item
     if (url) {
       const img = node("img");
       img.alt = ""; img.src = url; // the button has the name
       button.prepend(img);
-    } else {
+    } else if (url === null) {
       const gone = goneNode(image), focused = document.activeElement === button;
       gone.tabIndex = -1;
       li.replaceChildren(gone);
       if (focused) gone.focus();
+      if (viewed?.from === button) viewed.from = gone; // where the focus goes when the large view closes
+    } else {
+      const later = node("span", "later", t("picture.later"));
+      button.prepend(later);
+      button.setAttribute("aria-label", [later.textContent, ownText(image.name)].filter(Boolean).join(" · "));
+      button.onclick = () => { later.remove(); opens(); load(); };
     }
-  });
+  };
+  opens();
+  whenInSight(button, load);
   li.append(button);
   return li;
 }
@@ -92,12 +110,11 @@ function smallPicture(comment, n) {
 function commentPictures(comment) {
   const list = node("ul", "pictures"), all = comment.images.map((_, n) => n);
   const draw = (some) => list.append(...some.map((n) => smallPicture(comment, n)));
-  if (all.length <= FIRST_PICTURES || shownItem.unfolded.has(comment.id)) { draw(all); return list; }
+  if (all.length <= FIRST_PICTURES) { draw(all); return list; }
   draw(all.slice(0, FIRST_PICTURES));
   const rest = all.slice(FIRST_PICTURES), li = node("li"), more = node("button", "thumb rest", `+${number(rest.length)}`);
   more.setAttribute("aria-label", t("picture.more", { n: rest.length }));
   more.onclick = () => {
-    shownItem.unfolded.add(comment.id);
     li.remove();
     draw(rest);
     const next = list.children[FIRST_PICTURES].firstChild; // the first new one, also when it is gone
@@ -138,9 +155,14 @@ async function drawPicture(another) {
   } else if (play) {
     viewed.play = false; // the first frame stays
     playing.textContent = t("picture.play");
-  } else {
+  } else if (url === null) {
     playing.hidden = true;
     stage.replaceChildren(goneNode(image));
+  } else {
+    playing.hidden = true;
+    const again = node("button", "btn", t("picture.later"));
+    again.onclick = () => { $("pictureclose").focus(); drawPicture(true); };
+    stage.replaceChildren(again);
   }
 }
 

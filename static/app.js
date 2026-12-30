@@ -623,7 +623,7 @@ async function openItem(n) {
   if (!dialog.open) { lastFocus = document.activeElement; dialog.showModal(); }
   history.replaceState(null, "", `#item-${n}`);
   forgetPictures();
-  shownItem = { row, content: null, failed: false, unfolded: new Set() }; // unfolded: comments that show all their pictures
+  shownItem = { row, content: null, failed: false };
   renderItem();
   $("itemclose").focus();
   $("itemreading").scrollTop = 0;
