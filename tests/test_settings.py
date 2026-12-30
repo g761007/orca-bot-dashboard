@@ -1,0 +1,230 @@
+"""Saving on the settings page: who may, what is accepted, and what becomes of the projects. Invented data."""
+import json
+import os
+import socket
+import threading
+
+from dashboard import settings
+from tests.test_visible import INI, MARK, SHOWN, Site, chosen
+
+ALL_ITEMS = 15
+
+
+class SaveSite(Site):
+    def setUp(self):
+        super().setUp()
+        self.origin = "http://127.0.0.1:%d" % self.port
+
+    def send(self, body, path="/api/settings", method="PUT", **headers):
+        """(status, answer)"""
+        sent = {"Origin": self.origin, "Content-Type": "application/json"}
+        sent.update({k.replace("_", "-"): v for k, v in headers.items()})
+        data = body if isinstance(body, bytes) else json.dumps(body).encode()
+        status, _, answer = self.ask(path, method, data, {k: v for k, v in sent.items() if v is not None})
+        return status, json.loads(answer)
+
+    def page(self):
+        """What the settings page has: the answer of the server, and the settings as the page sends them."""
+        got = self.json("/api/settings")
+        got["send"] = dict(got["settings"], projects=[{k: p[k] for k in ("id", "group", "into")} for p in got["settings"]["projects"]])
+        return got
+
+    def ids(self, got=None):
+        return {p["name"]: p["id"] for p in (got or self.page())["settings"]["projects"]}
+
+    def save(self, change, **more):
+        got = self.page()
+        change(got["send"], {p["id"]: p for p in got["send"]["projects"]}, self.ids(got))
+        return self.send(dict({"base": got["base"], "settings": got["send"]}, **more))
+
+    def numbers(self):
+        return [i["number"] for i in self.json("/api/view")["items"]]
+
+    def file(self):
+        with open(self.settings.path, encoding="utf-8") as f:
+            return json.load(f)
+
+    def group_two(self, doc, rows, ids):
+        """A view that shows Fern and Moss."""
+        doc["groups"] = [{"id": "g1", "name": "One"}]
+        for name in ("Fern", "Moss"):
+            rows[ids[name]]["group"] = "g1"
+        doc["views"] = [{"id": "v1", "name": "Mine", "groups": ["g1"], "hidden": [], "pictures": False, "recent": True, "closed": "30"}]
+        doc["active"] = "v1"
+
+
+class SaveTest(SaveSite):
+    def test_from_nothing_to_a_view(self):
+        before = self.page()
+        self.assertEqual((before["problem"], before["settings"]["active"], before["settings"]["views"]), (None, "all", []))
+        self.assertFalse(os.path.exists(self.settings.path))  # looking saves nothing
+        status, answer = self.save(self.group_two)
+        self.assertEqual(status, 200, answer)
+        self.assertEqual(self.numbers(), list(SHOWN))
+        self.assertEqual({p["name"]: p["names"] for p in self.file()["projects"]}["Fern"], ["fern", "fern-app"])
+        self.assertIn(MARK + "new", self.ids())  # a project that only a pull request names
+        self.assertNotEqual(answer["base"], before["base"])
+
+    def test_two_tabs(self):
+        """The second one does not silently undo what the first one saved."""
+        first, second = self.page(), self.page()
+        self.assertEqual(self.save(self.group_two)[0], 200)
+        kept = self.file()
+        self.assertEqual(self.send({"base": second["base"], "settings": second["send"]}), (409, {"error": {"code": "settings_changed"}}))
+        self.assertEqual(self.file(), kept)
+        self.assertEqual(first["base"], second["base"])
+
+    def test_two_at_the_same_moment(self):
+        got, results = self.page(), []
+        threads = [threading.Thread(target=lambda: results.append(self.send({"base": got["base"], "settings": got["send"]})[0]))
+                   for _ in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(sorted(results), [200] + [409] * 7)
+
+    def test_projects_ini_changed_while_the_page_was_open(self):
+        self.save(self.group_two)
+        got = self.page()
+        self.put(self.ini, b"[projects]\nBracken = fern-app\nMoss = moss-app\n")
+        self.assertEqual(self.send({"base": got["base"], "settings": got["send"]})[0], 409)
+        self.assertEqual(self.numbers(), [2, 3, 4])
+
+    def test_a_try_saves_nothing(self):
+        got = self.page()
+        ids = self.ids(got)
+        self.group_two(got["send"], {p["id"]: p for p in got["send"]["projects"]}, ids)
+        status, answer = self.send({"base": got["base"], "settings": got["send"], "try": True})
+        self.assertEqual((status, answer["after"]["views"]), (200, {"all": ALL_ITEMS, "v1": len(SHOWN)}))
+        self.assertEqual(answer["before"]["views"], {"all": ALL_ITEMS})
+        self.assertEqual(answer["after"]["projects"][ids["Fern"]], 5)  # 1, 2, 9, 12 and 13
+        self.assertFalse(os.path.exists(self.settings.path))
+
+    def test_a_damaged_file_is_replaced_only_on_purpose(self):
+        self.save(self.group_two)
+        self.put(self.settings.path, b'{\n "active": all')
+        got = self.page()
+        self.assertEqual(got["problem"], {"code": "settings_syntax", "line": 2})
+        self.assertEqual(self.send({"base": got["base"], "settings": got["send"]})[0], 409)
+        self.assertEqual(self.ask("/api/view")[0], 503)
+        self.assertEqual(self.send({"base": got["base"], "settings": got["send"], "start_over": True})[0], 200)
+        self.assertEqual(len(self.numbers()), ALL_ITEMS)
+
+    def test_the_range_of_closed_items_belongs_to_the_view(self):
+        def send(value):
+            return self.send({"closed": value}, "/api/closed", "POST")
+        self.assertEqual(send("all"), (200, {}))
+        self.assertFalse(os.path.exists(self.settings.path))  # without settings nothing is kept
+        self.save(self.group_two)
+        self.assertEqual(self.json("/api/wall")["closed"], "30")
+        self.assertEqual(send("all"), (200, {}))
+        self.assertEqual((self.json("/api/wall")["closed"], self.file()["all"]["closed"]), ("all", "7"))
+        self.assertEqual(send("5")[0], 400)
+        self.assertEqual(self.json("/api/wall?closed=7")["closed"], "7")
+
+
+class DecideTest(SaveSite):
+    """What saving does to projects that are not recognised."""
+
+    def setUp(self):
+        super().setUp()
+        self.settings.write(chosen())
+
+    def test_switching_a_view_decides_nothing(self):
+        """Fern has an alias of a hidden project now. Saving something else must not make that valid."""
+        self.put(self.ini, ("[projects]\nFern = fern-app, %srepo\nMoss = moss-app\n" % MARK).encode())
+        self.assertEqual(self.numbers(), [3, 4])
+        for active in ("all", "v1"):
+            self.assertEqual(self.save(lambda doc, rows, ids: doc.update(active=active))[0], 200)
+        self.assertEqual(self.numbers(), [3, 4])
+        self.put(self.ini, INI.encode())
+        self.assertEqual(self.numbers(), list(SHOWN))  # and what was known is not lost
+
+    def test_putting_it_into_a_group_does(self):
+        self.put(self.ini, ("[projects]\nFern = fern-app, %srepo\nMoss = moss-app\n" % MARK).encode())
+        row = next(p for p in self.page()["settings"]["projects"] if p["name"] == "Fern" and p["now"])
+        self.assertTrue(row["unsure"])
+        self.assertEqual(self.save(lambda doc, rows, ids: rows[row["id"]].update(group="g1"))[0], 200)
+        self.assertIn(1, self.numbers())
+        self.assertNotIn(9, self.numbers())  # still names the hidden project
+        owners = [p["name"] for p in self.file()["projects"] if MARK.lower() + "repo" in p["names"]]
+        self.assertEqual(owners, ["Fern"])
+
+    def test_a_new_name_is_learned_with_the_next_save(self):
+        self.put(self.ini, b"[projects]\nBracken = Fern, fern-app\nMoss = moss-app\n")
+        self.save(lambda *_: None)
+        self.put(self.ini, b"[projects]\nBracken = fern-app\nMoss = moss-app\n")
+        self.assertIn(3, self.numbers())
+        self.assertEqual({p["id"]: p["name"] for p in self.file()["projects"]}["p1"], "Bracken")
+
+    def test_no_project_is_forgotten_silently(self):
+        got = self.page()
+        got["send"]["projects"].pop(0)
+        self.assertEqual(self.send({"base": got["base"], "settings": got["send"]})[0], 409)
+
+    def test_saving_works_while_projects_ini_is_broken(self):
+        self.put(self.ini, b"broken")
+        self.assertEqual(self.page()["project_error"]["code"], "ini_no_section")
+        self.assertEqual(self.save(lambda doc, rows, ids: doc.update(active="all"))[0], 200)
+        self.assertEqual(self.file()["projects"], chosen()["projects"])
+
+
+class RefusedTest(SaveSite):
+    def assert_refused(self, status, body, **headers):
+        self.assertEqual(self.send(body, **headers)[0], status, headers or body)
+        self.assertFalse(os.path.exists(self.settings.path))
+
+    def test_only_a_page_of_this_address(self):
+        got = self.page()
+        body = {"base": got["base"], "settings": got["send"]}
+        for headers in ({"Origin": None}, {"Origin": "http://evil.example"}, {"Origin": "null"},
+                        {"Origin": "http://localhost:%d" % self.port}, {"Host": "evil.example"},
+                        {"Sec_Fetch_Site": "cross-site"}, {"Sec_Fetch_Site": "same-site"},
+                        {"Content_Type": "text/plain"}, {"Content_Type": "application/x-www-form-urlencoded"}, {"Content_Type": None}):
+            self.assert_refused(403, body, **headers)
+        self.assertEqual(self.ask("/api/settings", "POST", b"{}", {"Origin": self.origin})[0], 404)
+        self.assertEqual(self.send(body)[0], 200)
+
+    def test_the_size(self):
+        for length in ("-1", "x", str(settings.MAX_BYTES + 1), "9" * 30, "٣"):  # only announced, never read
+            with socket.create_connection(("127.0.0.1", self.port), timeout=5) as s:
+                s.sendall(("PUT /api/settings HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nOrigin: %s\r\nContent-Type: application/json\r\n"
+                           "Content-Length: %s\r\n\r\n" % (self.port, self.origin, length)).encode())
+                self.assertIn(b" 403 ", s.recv(100), length)
+
+    def test_every_value_is_checked(self):
+        def view(**k):
+            return dict({"id": "v1", "name": "V", "groups": [], "hidden": [], "pictures": True, "recent": True, "closed": "7"}, **k)
+        long, group = "x" * (settings.MAX_NAME + 1), {"id": "g1", "name": "G"}
+        for change in ({"active": "v1"}, {"active": None}, {"version": 1}, {"more": 1}, {"groups": {}}, {"views": [view(id="all")]},
+                       {"groups": [group, dict(group, id="g2", name="g")]}, {"groups": [group, group]}, {"groups": [dict(group, id="../x")]},
+                       *({"groups": [dict(group, name=n)]} for n in ("", " a", long, "a\nb", "a\u202eb", "\ud800", 5, None, "e\u0301")),
+                       *({"views": [view(**k)]} for k in ({"groups": ["g9"]}, {"hidden": ["p9"]}, {"hidden": [[]]}, {"pictures": 1},
+                                                          {"closed": "8"}, {"closed": []}, {"name": "x", "path": "/tmp/x"})),
+                       {"views": [view(id="v%d" % n, name=str(n)) for n in range(settings.MAX_VIEWS + 1)]},
+                       {"order": ["p9"]}, {"order": "x"}, {"all": {"pictures": True}}, {"projects": None}):
+            got = self.page()
+            self.assert_refused(400, {"base": got["base"], "settings": dict(got["send"], **change)})
+        got = self.page()
+        for n, (key, value) in enumerate((("group", "g9"), ("into", "p9"), ("into", got["send"]["projects"][0]["id"]), ("name", "x"))):
+            rows = [dict(p) for p in got["send"]["projects"]]
+            rows[0][key] = value
+            self.assert_refused(400, {"base": got["base"], "settings": dict(got["send"], projects=rows)})
+        for body in (b"", b"[]", b"{", b"\xff", b'{"base": NaN}', b"[" * 100000, b'{"base": "a", "base": "b", "settings": {}}'):
+            self.assert_refused(400, body)
+
+    def test_no_circle_of_merged_projects(self):
+        got = self.page()
+        a, b, c = [p["id"] for p in got["send"]["projects"]][:3]
+        for into in ({a: b, b: a}, {a: b, b: c}):
+            rows = [dict(p, into=into.get(p["id"])) for p in got["send"]["projects"]]
+            self.assert_refused(400, {"base": got["base"], "settings": dict(got["send"], projects=rows)})
+
+    def test_the_log_names_nothing(self):
+        self.save(self.group_two)
+        self.put(self.settings.path, b"broken " + MARK.encode())
+        self.ask("/api/view"), self.ask("/api/settings"), self.send(b"{")
+        self.assertIn("settings_syntax", repr(self.logged))
+        for word in (MARK, "Mine", "One", "Fern"):
+            self.assertNotIn(word, repr(self.logged))

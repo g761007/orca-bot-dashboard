@@ -38,6 +38,8 @@ ASKED = {
     "/api/look": [""],
     "/api/sync": [""],
 }
+# These two name what is hidden. Only the settings page may ask for them, see SettingsPageOnlyTest.
+OWN = {"/api/settings", "/api/closed"}
 PAGES = ("/", "/index.html", "/board", "/project", "/wall", "/wall/", "/board/")
 
 
@@ -169,7 +171,13 @@ class HiddenTest(Site):
             '"bot": "%s"' % MARK.lower(), "").lower()]
 
     def test_every_address_is_asked(self):
-        self.assertEqual(set(self.handler.GET) | set(self.handler.POST), set(ASKED))
+        self.assertEqual(set(self.handler.GET) | set(self.handler.POST) | set(self.handler.PUT), set(ASKED) | OWN)
+
+    def test_only_the_settings_page_asks_for_the_settings(self):
+        for name in os.listdir(server.STATIC_DIR):
+            if name.endswith((".js", ".html")) and not name.startswith("settings"):
+                with open(os.path.join(server.STATIC_DIR, name), encoding="utf-8") as f:
+                    self.assertNotIn("/api/settings", f.read(), name)
 
     def test_nothing_hidden_is_in_any_answer(self):
         without = self.leaks()

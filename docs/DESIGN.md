@@ -121,6 +121,34 @@ Pictures stand below the text of their comment:
 - The page asks with `/api/picture?item=…&comment=…&n=…` and never learns where a file is. `dashboard/pictures.py` says what is stored and which files are allowed. Whether an item can be seen is decided in one place for its texts and its pictures (`_item` in `dashboard/server.py`).
 - Text inside a picture is not masked.
 
+## Settings and what is hidden
+
+A view shows some projects and hides all others. All shows everything and is always there. The pages other than the settings page never say which view is active or that something is hidden.
+
+**Filtered first.** `dashboard/visible.py` is the only way from the database to a page: it merges the projects, then filters the items, and only the rest is counted and drawn. Every address with data is in a table in `dashboard/server.py`, and `tests/test_visible.py` asks all of them for what is hidden; an address that the test does not know makes it fail.
+
+- An item is there only when every project it belongs to is recognised, in a chosen group and not hidden by itself. Items without a project, new projects and items that also belong to a hidden project are not there. The same goes for an item with a pull request in the repository of a hidden project.
+- What is hidden answers exactly like what does not exist.
+- A bot is listed only when it has an item that is shown, and has a state only while its worker is busy with one. Undelivered messages name no project, so a view of your own has none. An error of Orca loses the number of the item and the name of the bot.
+- An item that is hidden is no gap in a chart. An item that Orca removed before it was stored still is.
+- The texts of an item that is shown stay as they are, also where they speak of a hidden project.
+- Without pictures, an item has no pictures, no number of them, no names and no places of files, and `/api/picture` answers as if there were none.
+- The two signs of news of `/api/look` are mixed with a random value as soon as there are settings, so they tell nothing.
+- When the settings change while an answer is made, it is made again.
+
+**The file** is `settings.json` beside `projects.ini`, readable only for its owner and not in Git. `projects.ini` stays yours; the page never writes it. A change is written to a new file that then replaces the old one. The page sends back the state it started from (`base`, made of both files), and when one of them is another one by then, nothing is saved.
+
+**In doubt nothing is shown.** When the file cannot be read, is not valid or names a view that does not exist, the pages say only that the data cannot be read; the settings page says why. The database remembers that there was a file (`settings_saved`, one row without any name), so a file that is gone counts as unreadable as well, not as All. Only when there never was one, everything is shown. An older version of the program does not know the file and shows everything.
+
+**How a project is recognised.** It has an id in the file, together with every name and alias it had. When `projects.ini` and the file disagree:
+
+- A project is the one in the file when that one's last name is still among its names and aliases. So give the old name as an alias when you change a name. A new name without the old one is a new project.
+- A project that has names of two projects in the file is in doubt, and hidden, until you put it into a group. Exception: the two are merged on the settings page.
+- An alias that you move to another project puts that project in doubt for the same reason.
+- A name that is no longer in `projects.ini` still counts in titles, so a hidden project does not come back through items that name it beside another one.
+- Merging on the settings page comes after the aliases. The merged project takes the group, the place and the name of the one it is in; its own are kept for when it is separated.
+- Saving something else decides nothing about a project in doubt.
+
 ## Faces
 
 A face is drawn from the bot's name, so any team works without pictures.

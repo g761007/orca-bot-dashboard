@@ -11,12 +11,14 @@ from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlparse
 
-from . import avatars, board, live, metrics, pictures, priority, projects, settings, store, sync, visible, wall
+from . import avatars, board, live, metrics, pictures, priority, projects, settings, settings_page, store, sync, visible, wall
 from .messages import Problem
 
 HOST = "127.0.0.1"
 STATIC_DIR = os.path.realpath(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static"))
 SYNC_INTERVAL_S = 15 * 60
+BODY_WAIT_S = 10  # for the rest of a request that began
+CHANGE_FAILS = {"settings_changed": 409, "settings_request": 403, "settings_not_written": 500}  # any other: 400
 SECURITY_HEADERS = (
     ("X-Content-Type-Options", "nosniff"),
     ("X-Frame-Options", "DENY"),
@@ -220,11 +222,70 @@ def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH, now_live=Non
         def _sync(self, query):
             self._send(202, {"state": start_background_sync()})
 
+        def _read_body(self):
+            """The body of a request, or None when it is too large or has no proper length. It is read before
+            anything is refused: closing a connection with unread data can swallow the answer."""
+            length = self.headers.get("Content-Length") or "0"
+            if "Transfer-Encoding" in self.headers or not (length.isascii() and length.isdigit() and len(length) < 9) \
+                    or int(length) > settings.MAX_BYTES:
+                self.close_connection = True
+                return None
+            self.connection.settimeout(BODY_WAIT_S)
+            try:
+                data = self.rfile.read(int(length))
+            except socket.timeout:
+                data = b""
+            return data if len(data) == int(length) else None
+
+        def _read_json(self):
+            """What a request that changes something says. It has to come from a page of this address and be
+            JSON, which another site cannot send without being asked about first."""
+            if self._body is None or self.headers.get("Origin") != "http://" + self.headers.get("Host", "") or \
+                    self.headers.get("Content-Type", "").partition(";")[0].strip().lower() != "application/json":
+                raise settings.SettingsError("settings_request")
+            return settings.parse_json(self._body)
+
+        def _change(self, change):
+            """Answer a request that writes. What is wrong is told by a code, for the settings page."""
+            try:
+                self._send(200, change(self._read_json()))
+            except (settings.SettingsError, OSError) as e:
+                if isinstance(e, ConnectionError):
+                    raise
+                e = e if isinstance(e, settings.SettingsError) else settings.SettingsError(
+                    "settings_not_written", reason=type(e).__name__)
+                self._send(CHANGE_FAILS.get(e.code, 400), {"error": e.data()})
+
+        def _settings_data(self):
+            conn = store.connect_readonly(db_path)
+            try:
+                return settings_page.Page(conn, owner_settings.read(conn), projects_path).data()
+            finally:
+                conn.close()
+
+        # --- only the settings page asks for these two, never the other pages: they name what is hidden
+        def _get_settings(self, query):
+            self._send(200, self._settings_data())
+
+        def _put_settings(self, query):
+            def change(sent):
+                return settings_page.save(owner_settings, lambda: store.connect_readonly(db_path), sent) or self._settings_data()
+            self._change(change)
+
+        def _closed(self, query):  # the project board remembers its range; the answer says nothing
+            def change(sent):
+                settings_page.remember_closed(owner_settings, lambda: store.connect_readonly(db_path),
+                                              sent.get("closed") if type(sent) is dict else None)
+                return {}
+            self._change(change)
+
         # Every address that answers with data. tests/test_visible.py asks all of them for what is hidden,
         # and fails when one is new here.
         GET = {"/api/view": _view, "/api/wall": _wall, "/api/board": _board, "/api/item/": _item,
-               "/api/picture": _picture, "/api/avatar": _avatar, "/api/status": _status}
-        POST = {"/api/sync": _sync, "/api/look": _look}
+               "/api/picture": _picture, "/api/avatar": _avatar, "/api/status": _status,
+               "/api/settings": _get_settings}
+        POST = {"/api/sync": _sync, "/api/look": _look, "/api/closed": _closed}
+        PUT = {"/api/settings": _put_settings}
 
         def do_GET(self):
             try:
@@ -264,13 +325,22 @@ def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH, now_live=Non
             return self._send(200, body, ctype)
 
         def do_POST(self):
+            self._answer_change(self.POST)
+
+        def do_PUT(self):
+            self._answer_change(self.PUT)
+
+        def _answer_change(self, addresses):
+            self._body = self._read_body()
             if self._refused():
                 return
             url = urlparse(self.path)
-            if url.path not in self.POST:
+            if url.path not in addresses:
                 return self._fail(404, "not_found")
             try:
-                self.POST[url.path](self, url.query)
+                addresses[url.path](self, url.query)
+            except ConnectionError:
+                self.close_connection = True
             except sqlite3.Error as e:
                 log("The database cannot be read: %s" % e)
                 self._fail(503, "db_not_read")

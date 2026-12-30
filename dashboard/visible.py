@@ -75,6 +75,11 @@ class ShownProjects:
     def classify(self, title, pr_refs=()):
         return list(dict.fromkeys(self._look_up(n)[0] for n in self._map.classify(title, pr_refs)))
 
+    def ids(self, item):
+        """The ids of the projects of an item, as far as the settings know them."""
+        records = [self._look_up(n)[1] for n in self._map.classify(item.get("title"), item.get("pr_refs"))]
+        return {r["id"] for r in records if r}
+
     def shown_items(self, items):
         """The items that may be seen: all their projects are shown, and no pull request is in the
         repository of a project that is not.
