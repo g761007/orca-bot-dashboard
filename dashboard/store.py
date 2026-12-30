@@ -43,7 +43,6 @@ CREATE TABLE IF NOT EXISTS items (
   done_means TEXT,              -- masked
   links TEXT,                   -- masked JSON list of {kind, label, url, state}
   content_synced INTEGER NOT NULL DEFAULT 0,  -- 1 once all events were re-read with text
-  pictures_tried_at INTEGER,    -- when the pictures of older comments could not be read for the first time
   first_seen INTEGER NOT NULL,
   last_seen INTEGER NOT NULL
 );
@@ -89,7 +88,7 @@ CREATE TABLE IF NOT EXISTS settings_saved (
 # Columns added after v1; existing databases get them via ALTER TABLE.
 _ADDED_COLUMNS = {
     "items": [("description", "TEXT"), ("done_means", "TEXT"), ("links", "TEXT"),
-              ("content_synced", "INTEGER NOT NULL DEFAULT 0"), ("pictures_tried_at", "INTEGER")],
+              ("content_synced", "INTEGER NOT NULL DEFAULT 0")],
     "events": [("author", "TEXT"), ("text", "TEXT"), ("images", "TEXT")],
 }
 
@@ -172,7 +171,7 @@ def _mask_json(stored):
     As in sync.parse_links, an address that would have to be masked is no address any more."""
     try:
         rows = json.loads(stored)
-    except ValueError:
+    except (ValueError, RecursionError):
         rows = None
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         return mask_text(stored)  # an error that an older version stored as a sentence
@@ -263,20 +262,19 @@ def insert_events(conn, number, events):
 
 
 def comments_without_pictures(conn):
-    """{item number: {comments: {event id: number of pictures}, last_event_id, tried_at}}
+    """{item number: {comments: {event id: number of pictures}, last_event_id}}
 
     An older version stored only how many there are, as a line in the text. This also finds the
     comments it adds when it runs again for a while.
     """
     out = {}
     for r in conn.execute(
-        "SELECT number, item_last_event_id, pictures_tried_at, event_id, text FROM events JOIN items ON number=item_number "
+        "SELECT number, item_last_event_id, event_id, text FROM events JOIN items ON number=item_number "
         "WHERE kind='commented' AND images IS NULL AND text LIKE '%張，未保存）' ORDER BY number"
     ):
         count = pictures.count_line(r["text"])[1]
         if count:
-            item = out.setdefault(r["number"], {"comments": {}, "last_event_id": r["item_last_event_id"],
-                                                "tried_at": r["pictures_tried_at"]})
+            item = out.setdefault(r["number"], {"comments": {}, "last_event_id": r["item_last_event_id"]})
             item["comments"][r["event_id"]] = count
     return out
 
@@ -284,10 +282,6 @@ def comments_without_pictures(conn):
 def set_pictures(conn, number, images):
     conn.executemany("UPDATE events SET images=? WHERE item_number=? AND event_id=?",
                      [(value, number, event_id) for event_id, value in images.items()])
-
-
-def mark_pictures_tried(conn, number, now):
-    conn.execute("UPDATE items SET pictures_tried_at=COALESCE(pictures_tried_at, ?) WHERE number=?", (now, number))
 
 
 def mark_events_read(conn, number, last_event_id, cursor):
@@ -377,7 +371,8 @@ def is_bot(conn, name):
 def load_item_content(conn, number):
     """Stored content of one item for the detail view, or None if unknown.
 
-    The images are for pictures.py: they name files, which no page may see.
+    The images are for pictures.py: they name files, which no page may see. The texts are as they are stored;
+    visible.Seen makes of them what the pages may show.
     """
     r = conn.execute(
         "SELECT number, description, done_means, links, content_synced FROM items WHERE number=?",
@@ -387,7 +382,7 @@ def load_item_content(conn, number):
         return None
     d = dict(r)
     d["links"] = json.loads(d["links"]) if d["links"] else None
-    d["events"] = [dict(e, images=json.loads(e["images"]) if e["images"] else None) for e in conn.execute(
+    d["events"] = [dict(e, images=pictures.stored(e["images"])) for e in conn.execute(
         "SELECT event_id AS id, kind, actor_kind, at, author, from_status, to_status, text, images FROM events "
         "WHERE item_number=? ORDER BY at, event_id", (number,),
     )]

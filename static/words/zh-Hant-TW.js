@@ -324,6 +324,7 @@
     "item.other_site": "（{host}）",
 
     "picture.gone": "圖片已不在這台電腦",
+    "picture.later": "現在讀不到，按一下再試",
     "picture.unread": "附圖 {n} 張，尚未同步",
     "picture.open": "放大圖片（第 {n} 張，共 {of} 張）：{name}",
     "picture.open_moving": "放大動圖（第 {n} 張，共 {of} 張）：{name}",

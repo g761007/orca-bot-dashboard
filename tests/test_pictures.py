@@ -28,9 +28,18 @@ def _chunk(tag, data):
 
 IDAT = zlib.compress(b"\0\xff\0\0")
 PNG = b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", b"\0\0\0\1\0\0\0\1\x08\2\0\0\0") + _chunk(b"IDAT", IDAT) + _chunk(b"IEND", b"")
-APNG = PNG[:33] + _chunk(b"acTL", b"\0\0\0\2\0\0\0\0") + _chunk(b"fcTL", b"FIRST" + b"\0" * 21) + \
-    _chunk(b"IDAT", IDAT) + _chunk(b"fcTL", b"SECOND" + b"\0" * 20) + _chunk(b"fdAT", b"\0\0\0\2" + IDAT) + _chunk(b"IEND", b"")
-JPEG = b"\xff\xd8\xff\xe0" + b"\0" * 40
+_FCTL = b"\0\0\0%c" + b"\0\0\0\1" * 2 + b"\0" * 14
+APNG = PNG[:33] + _chunk(b"acTL", b"\0\0\0\2\0\0\0\0") + _chunk(b"fcTL", _FCTL % 0) + \
+    _chunk(b"IDAT", IDAT) + _chunk(b"fcTL", _FCTL % 1) + _chunk(b"fdAT", b"\0\0\0\2" + IDAT) + _chunk(b"IEND", b"")
+
+
+def _jpeg(*sizes, between=b""):
+    return b"\xff\xd8\xff\xe0\0\x10JFIF" + b"\0" * 10 + between + b"".join(
+        b"\xff\xc2\0\x0b\x08" + height.to_bytes(2, "big") + width.to_bytes(2, "big") + b"\1\1\x11\0" for width, height in sizes) + \
+        b"\xff\xda\0\x08\1\1\0\0\x3f\0" + b"\0" * 9
+
+
+JPEG = _jpeg((1, 1))
 
 
 def _gif(frames, own_colours=False):
@@ -153,10 +162,9 @@ class StoreTest(Case):
 class OlderCommentsTest(Case):
     """A database of the version before, which stored only the number of pictures."""
 
-    def older(self, *numbers):
+    def older(self):
         with self.conn() as conn:
             conn.execute("ALTER TABLE events DROP COLUMN images")
-            conn.execute("ALTER TABLE items DROP COLUMN pictures_tried_at")
 
     def test_they_get_their_pictures_once(self):
         orca = together(self.cli([self.put("a.png", PNG)], None), self.cli(None, item=2), self.cli([self.put("b.png", PNG)], item=3))
@@ -165,7 +173,7 @@ class OlderCommentsTest(Case):
         self.older()
         orca.event_calls.clear()
         self.sync(orca)
-        self.assertEqual(orca.event_calls, [(1, None), (3, None)])  # not item 2, which has none
+        self.assertEqual(sorted(orca.event_calls), [(1, None), (3, None)])  # not item 2, which has none
         self.assertEqual([self.stored(1)[0], self.stored(3)], [want[0][0], want[2]])
         self.assertIn("pictures: looked up for 2 of 2 older comments", self.log)
         orca.event_calls.clear()
@@ -186,37 +194,110 @@ class OlderCommentsTest(Case):
 
         with mock.patch.object(store, "set_pictures", killed), self.assertRaises(KeyboardInterrupt):
             sync.run_sync(self.db, cli=orca, log=self.log.append, workers=1)
-        self.assertEqual(done, [1])
+        self.assertEqual(len(done), 1)
         orca.event_calls.clear()
         self.sync(orca)
-        self.assertEqual(orca.event_calls, [(2, None), (3, None)])
+        self.assertEqual(sorted(orca.event_calls), [(n, None) for n in (1, 2, 3) if n not in done])
         self.assertEqual([self.stored(n)[0][0]["file"] for n in (1, 2, 3)], ["chat/1.png", "chat/2.png", "chat/3.png"])
 
-    def test_an_item_that_cannot_be_read_stops_nothing_and_is_not_asked_for_ever(self):
-        orca = together(self.cli([self.put("a.png", PNG)]), self.cli([self.put("b.png", PNG)], item=2))
-        self.sync(orca)
-        self.older()
-        real, now = orca.events, sync.now_ms()
+    def failing(self, orca, codes):
+        """An Orca that cannot show some items: {number: code of the error}."""
+        real = orca.events
 
         def events(number, after=None):
             found = real(number, after)
-            if number == 1:
-                raise OrcaError("orca_timeout", command="bot")
+            if number in codes:
+                raise OrcaError(codes[number], command="bot item show", exit=1)
             return found
 
         orca.events = events
-        asked = []
-        for minutes in [0, 15, 90] + [180 + 15 * n for n in range(16)]:
-            orca.event_calls.clear()
-            with mock.patch.object(sync, "now_ms", lambda: now + minutes * 60000):
-                self.sync(orca)  # and the sync counts as a good one
-            asked.append([n for n, _ in orca.event_calls])
-        self.assertEqual(asked[:3], [[1, 2], [1], [1]])
-        self.assertEqual(sum(map(len, asked[3:])), 2)  # every eighth round
-        self.assertEqual(self.stored(2)[0][0]["file"], "chat/b.png")
-        self.assertEqual(self.stored(1), [None])
-        with self.conn() as conn:  # the history itself is complete, so no chart gets a gap
-            self.assertEqual(store.item_sync_state(conn, 1)["events_complete"], 1)
+        return orca
+
+    def asked(self, orca):
+        """Which items the next sync asks for."""
+        orca.event_calls.clear()
+        self.sync(orca)  # which counts as a good one
+        return sorted(n for n, _ in orca.event_calls)
+
+    def test_an_item_that_cannot_be_read_stops_nothing(self):
+        for code in ("orca_timeout", "orca_failed", "orca_not_json"):
+            with self.subTest(code=code):
+                orca = together(self.cli([self.put("a.png", PNG)]), self.cli([self.put("b.png", PNG)], item=2))
+                self.sync(orca)
+                self.older()
+                codes = {1: code}
+                self.failing(orca, codes)
+                self.assertEqual([self.asked(orca) for _ in range(3)], [[1, 2], [1], [1]])
+                self.assertEqual((self.stored(1), self.stored(2)[0][0]["file"]), ([None], "chat/b.png"))
+                with self.conn() as conn:  # the history itself is complete, so no chart gets a gap
+                    self.assertEqual(store.item_sync_state(conn, 1)["events_complete"], 1)
+                codes.clear()
+                self.assertEqual([self.asked(orca), self.asked(orca)], [[1], []])
+                self.assertEqual(self.stored(1)[0][0]["file"], "chat/a.png")
+
+    def test_an_item_that_orca_has_removed_is_settled_at_once(self):
+        """Neither "not synced yet" for ever, nor asked for again and again."""
+        for code in ("orca_failed", "orca_error", None):  # None: it answers with an empty history
+            with self.subTest(code=code):
+                orca = together(self.cli([self.put("a.png", PNG)] * 2), self.cli([self.put("b.png", PNG)], item=2))
+                self.sync(orca)
+                self.older()
+                del orca.items_by_bot["Nova"][0], orca.events_by_item[1]
+                self.failing(orca, {1: code} if code else {})
+                self.assertEqual([self.asked(orca), self.asked(orca)], [[1, 2], []])
+                self.assertEqual(self.stored(1), [[{"file": None, "bytes": None, "name": None}] * 2])
+                self.assertEqual(self.stored(2)[0][0]["file"], "chat/b.png")
+
+    def test_what_does_not_prove_that_an_item_was_removed(self):
+        orca = self.cli([self.put("a.png", PNG)])
+        self.sync(orca)
+        self.older()
+        orca.items_by_bot["Nova"] = []
+        real, codes = orca.bots, {1: "orca_timeout"}
+        self.failing(orca, codes)
+        self.assertEqual((self.asked(orca), self.stored()), ([1], [None]))  # only slow
+        codes[1], calls = "orca_failed", []
+
+        def closing():  # Orca answers at the start of the sync, and then no more
+            calls.append(1)
+            if len(calls) > 1:
+                raise OrcaError("orca_failed", command="bot list", exit=1)
+            return real()
+
+        with mock.patch.object(orca, "bots", closing):
+            self.assertEqual((self.asked(orca), self.stored(), len(calls)), ([1], [None], 2))
+        codes.clear()  # the list does not have it, but it can still be read, as with a bot that was removed
+        self.assertEqual((self.asked(orca), self.stored()[0][0]["file"]), ([1], "chat/a.png"))
+
+    def test_a_slow_orca_does_not_keep_the_sync_long(self):
+        orca = together(*(self.cli([self.put("%d.png" % n, PNG)], item=n) for n in range(1, 21)))
+        self.sync(orca)
+        self.older()
+        codes = dict.fromkeys(range(1, 21), "orca_timeout")
+        self.failing(orca, codes)
+        self.assertEqual(len(self.asked(orca)), sync.PICTURES_TIMEOUTS)
+        for n in range(1, 21):
+            self.assertEqual(self.stored(n), [None])
+        for n in range(6, 21):  # five of them stay slow, more than are tried at once
+            del codes[n]
+        for _ in range(20):
+            self.assertLessEqual(len(self.asked(orca)), 20)
+        self.assertEqual([n for n in range(1, 21) if self.stored(n) == [None]], [1, 2, 3, 4, 5])
+
+    def test_it_stops_after_a_while_also_without_a_timeout(self):
+        orca = together(*(self.cli([self.put("%d.png" % n, PNG)], item=n) for n in range(1, 6)))
+        self.sync(orca)
+        self.older()
+        clock, real, limits = [0], sync._fetch_events, []
+
+        def slow(cli, number, *rest):
+            clock[0] += sync.PICTURES_FOR_S / 2
+            limits.append(cli.timeout)
+            return real(cli, number, *rest)
+
+        with mock.patch.object(sync, "_fetch_events", slow), mock.patch.object(sync.time, "monotonic", lambda: clock[0]):
+            self.assertEqual([len(self.asked(orca)) for _ in range(4)], [2, 2, 1, 0])
+        self.assertEqual(set(limits), {sync.PICTURES_TIMEOUT_S})  # a single answer is not waited for as long as in the rest of the sync
 
     def test_a_comment_that_orca_no_longer_has(self):
         both = self.cli([self.put("a.png", PNG)] * 2, [self.put("b.png", PNG)])
@@ -293,6 +374,31 @@ class PageTest(Case):
                 self.assertEqual(pictures.describe(file), {"name": name, "type": kind, "moving": moving})
 
 
+class PathInTextTest(Case):
+    """A text can name a file in Orca's folder by its whole path. The pages show the name only."""
+    FOLDER = "/Library/Application Support/orca/agent-session-attachments/"
+
+    def test_only_the_name_is_left(self):
+        for home in ("~", "/Users/someone", "file:///Users/someone", pictures.os.path.expanduser("~")):
+            for chat in ("chat-1/", "[id]/", "12345678-1234-4abc-8def-1234567890ab/", "", "a/b/"):
+                for name in ("a.png", "Screen Shot 2026-12-30 at 1.02.03 PM.png", "截圖 1.png", "[已遮蔽].png", "no-ending"):
+                    path = home + self.FOLDER + chat + name
+                    for around in ("%s", "See %s, it is new", "`%s`", "[x](%s)", "圖在%s。", '"%s"', "a\n- %s\n- b"):
+                        with self.subTest(path=path, around=around):
+                            self.assertEqual(pictures.names_only(around % path), around % name)
+        self.assertEqual(pictures.names_only("ls ~/Library/Application\\ Support/orca/agent-session-attachments/c/a.png"), "ls a.png")
+        self.assertEqual(pictures.names_only("file:///Users/x/Library/Application%20Support/orca/agent-session-attachments/c/a%20b.png"), "a%20b.png")
+
+    def test_everything_else_stays(self):
+        path = "~" + self.FOLDER + "chat-1/"
+        self.assertEqual(pictures.names_only(path + "a b.png and ~/Documents/x y/b.png, " + path + "c.png、~/Library/d.png /tmp/chat-1/e.png"),
+                         "a b.png and ~/Documents/x y/b.png, c.png、~/Library/d.png /tmp/chat-1/e.png")
+        self.assertEqual(pictures.names_only("~" + self.FOLDER + "a.png、~/other/b.png"), "a.png、~/other/b.png")
+        for text in (None, "", "The folder agent-session-attachments/ is Orca's", "~" + self.FOLDER, "`~" + self.FOLDER + "chat-1/`", "~" + self.FOLDER + "chat-1/ holds them",
+                     "~/Library/Application Support/orca/other/a.png", "~/x/agent-session-attachments/chat-1/a.png", "Library/Application Support/orca/agent-session-attachments/chat-1/a.png"):
+            self.assertEqual(pictures.names_only(text), text)
+
+
 class FirstFrameTest(Case):
     """Without play nothing gets out that could move."""
 
@@ -321,6 +427,84 @@ class FirstFrameTest(Case):
         self.assertIsNone(self.load(_gif(0).ljust(60, b";")))
         self.assertIsNone(self.load(_webp(b"VP8X\x0a\0\0\0\2\0\0\0\7\0\0\7\0\0")))
         self.assertNotIn(b"acTL", self.load(APNG[:-30]))
+
+
+class SizeTest(Case):
+    """Small files that would take gigabytes to show, wherever in the file the size stands."""
+    BIG = (12000, 12000)  # neither side is too long
+
+    def shown(self, content, play=False):
+        return pictures.load(json.loads(pictures.parse([self.put("x", content)]))[0], play) is not None
+
+    def png(self, size, frame=None, again=b""):
+        big = lambda *numbers: b"".join(n.to_bytes(4, "big") for n in numbers)
+        moving = _chunk(b"acTL", big(1, 0)) + _chunk(b"fcTL", big(0, *frame, 0, 0) + b"\0" * 6) if frame else b""
+        return PNG[:8] + _chunk(b"IHDR", big(*size) + b"\1\0\0\0\0") + again + moving + PNG[33:]
+
+    def gif(self, size, *frames):
+        two = lambda n: n.to_bytes(2, "little")
+        return b"GIF89a" + two(size[0]) + two(size[1]) + b"\0\0\0" + b"".join(
+            b"\x2c" + b"".join(map(two, frame)) + b"\0\2\2\x44\1\0" for frame in frames) + b";" + b"\0" * 9
+
+    def vp8l(self, size):
+        return b"VP8L\x0d\0\0\0\x2f" + (size[0] - 1 | size[1] - 1 << 14).to_bytes(4, "little") + VP8L[13:]
+
+    def vp8(self, size):
+        return b"VP8 \x14\0\0\0\x10\0\0\x9d\1\x2a" + b"".join(n.to_bytes(2, "little") for n in size) + b"\0" * 10
+
+    def webp(self, size, inner, frame=None):
+        three = lambda n: n.to_bytes(3, "little")
+        head = b"VP8X\x0a\0\0\0" + (b"\2" if frame else b"\0") + b"\0\0\0" + three(size[0] - 1) + three(size[1] - 1)
+        if frame:
+            inner = b"ANMF" + (16 + len(inner)).to_bytes(4, "little") + b"\0" * 6 + three(frame[0] - 1) + three(frame[1] - 1) + b"\0" * 4 + inner
+        return _webp(head, inner)
+
+    def test_the_limits_leave_room_for_real_pictures(self):
+        for size in ((6212, 2546), (1506, 10498), (6400, 6250), (2000, 20000)):
+            self.assertTrue(self.shown(self.png(size)), size)
+            self.assertTrue(self.shown(_jpeg(size)), size)
+            self.assertTrue(self.shown(self.gif(size, (0, 0, *size))), size)
+        for size in ((6401, 6250), (1, 20001), (20001, 1), (65535, 65535)):
+            self.assertFalse(self.shown(self.png(size)), size)
+            self.assertFalse(self.shown(_jpeg(size)), size)
+            self.assertFalse(self.shown(self.gif(size, (0, 0, *size))), size)
+        self.assertFalse(self.shown(self.png((2 ** 31, 2 ** 31))))
+        for size, good in (((6400, 6250), True), ((6401, 6250), False), ((16383, 16383), False)):
+            for content in (_webp(self.vp8(size)), _webp(self.vp8l(size)), self.webp(size, self.vp8l(size)), self.webp(size, self.vp8(size))):
+                self.assertEqual(self.shown(content), good, (size, content[12:20]))
+
+    def test_a_size_that_is_not_the_one_at_the_top_counts_too(self):
+        small = (10, 10)
+        for name, content, moves in (
+                ("a second head of a PNG", self.png(small, again=self.png(self.BIG)[8:33]), False),
+                ("a frame of a PNG", self.png(small, frame=self.BIG), True),
+                ("the first frame of a GIF", self.gif(small, (0, 0, *self.BIG)), False),
+                ("the place of a frame of a GIF", self.gif(small, (11990, 11990, 10, 10)), False),
+                ("a later frame of a GIF", self.gif(small, (0, 0, 10, 10), (0, 0, *self.BIG)), True),
+                ("the picture in a WebP", self.webp(small, self.vp8l(self.BIG)), False),
+                ("the picture in a WebP, the other kind", self.webp(small, self.vp8(self.BIG)), False),
+                ("a frame of a WebP", self.webp(small, self.vp8l(small), self.BIG), False),
+                ("the picture in a frame of a WebP", self.webp(small, self.vp8l(self.BIG), small), False),
+                ("a second size in a JPEG", _jpeg(small, self.BIG), False),
+                ("a size behind bytes that a browser skips", _jpeg(self.BIG, between=b"\0"), False),
+                ("the same behind bytes that say nothing", _jpeg(self.BIG, between=b"\xff\xff\xff"), False)):
+            with self.subTest(name=name):
+                self.assertFalse(self.shown(content, play=True))
+                self.assertEqual(self.shown(content), moves)  # the first frame alone can be fine
+        for content in (_jpeg(small), _jpeg(small, between=b"\xff\xff\xff"), self.gif(small, (0, 0, 10, 10), (0, 0, 10, 10)), self.png(small, frame=small),
+                        self.webp(small, self.vp8l(small), small), _webp(self.vp8(small))):
+            self.assertTrue(self.shown(content) and self.shown(content, play=True), content[:20])
+
+    def test_a_file_without_a_size_is_no_picture(self):
+        for content in (_jpeg(), JPEG[:22].ljust(40, b"\0"), _webp(b"EXIF\x20\0\0\0" + b"\0" * 32), PNG[:8] + _chunk(b"tEXt", b"x" * 30)):
+            self.assertFalse(self.shown(content), content[:24])
+
+    def test_nothing_in_a_broken_file_goes_wrong(self):
+        for content in (PNG, APNG, JPEG, _jpeg((9, 9), (9, 9)), _gif(3, True), WEBP, MOVING_WEBP, self.webp((9, 9), self.vp8((9, 9)), (9, 9))):
+            for at in range(len(content)):
+                for changed in (content[:at], content[:at] + b"\xff" + content[at + 1:], content[:at] + b"\0" + content[at + 1:]):
+                    self.shown(changed)
+                    self.shown(changed, play=True)
 
 
 class ServedTest(Case):
@@ -460,6 +644,32 @@ class ServedTest(Case):
         self.refused("gone")
         self.assertEqual(self.shown(), [{"name": "a.png", "type": None, "moving": False}])
 
+    def test_a_damaged_list_of_pictures_breaks_no_page(self):
+        """The overview and the board read the comments, too, for the question to the owner."""
+        cli = self.cli([self.put("a.png", PNG)])
+        cli.items_by_bot["Nova"][0]["status"] = "needs_you"
+        cli.events_by_item[1][1:1] = [raw_event("e100b", "status", 1001, {"from": "planned", "to": "needs_you"})]
+        self.sync(cli)
+        for damaged in ("[1", "", "x", '["x"]', "[null]", "5", "null", '{"a":1}', "[" * 200000, '[{"file":', b"\xff\xfe"):
+            with self.subTest(damaged=damaged[:12]):
+                with self.conn() as conn:
+                    conn.execute("UPDATE events SET images=? WHERE event_id='e101'", (damaged,))
+                for path in ("/api/view", "/api/wall", "/api/board?name=%E6%9C%AA%E5%88%86%E9%A1%9E", "/api/item/1"):
+                    status, _, body = self.request(path)
+                    self.assertEqual((status, b"Text 1" in body), (200, path != "/api/wall"), path)
+                self.assertEqual(self.shown(), [])
+                self.refused("damaged")
+        with self.conn() as conn:
+            conn.execute("""UPDATE events SET images='[{"name": "\\ud800.png", "file": 5}, {}]' WHERE event_id='e101'""")
+        self.assertEqual([i["name"] for i in self.shown()], ["?.png", None])
+        self.assertEqual(self.request("/api/view")[0], 200)
+
+    def test_a_small_file_with_a_huge_picture(self):
+        huge = PNG[:16] + (16000).to_bytes(4, "big") * 2 + PNG[24:]
+        self.sync(self.cli([self.put("a.png", huge), self.put("b.png", PNG)]))
+        self.refused("huge")
+        self.assertEqual(self.picture(1)[0], 200)
+
     def test_size_limit(self):
         self.assertGreater(pictures.MAX_BYTES, 7.2 * 1024 * 1024)  # the largest one seen so far
         with mock.patch.object(pictures, "MAX_BYTES", 200):
@@ -481,6 +691,34 @@ class ServedTest(Case):
         everything = errors.getvalue() + "\n".join(self.log) + "".join(str(h) + b.decode("utf-8", "replace") for _, h, b in answers)
         self.assertIn("a.png", everything)
         self.assertEqual(re.findall(r"SECRET\S*|Application Support|agent-session\S*|" + re.escape(self.home), everything), [])
+
+    def test_a_path_in_a_text_is_shown_as_a_name_everywhere(self):
+        """In the item, the overview, the wall, the board and the look for news. What is stored stays as it is."""
+        folder = "/Users/someone" + PathInTextTest.FOLDER + "chat/"
+        told = {"needs_you": "Is %sq 1.png fine?", "waiting": "For %sw 2.png", "in_progress": "Made %sp 3.png", "planned": "Then %sl 4.png"}
+        clis = []
+        for n, (status, text) in enumerate(told.items(), 1):
+            text = text % folder
+            cli = self.cli(None, item=n)
+            cli.items_by_bot["Nova"][0]["status"] = status
+            cli.events_by_item[n][1:] = [raw_event("e%d" % (n * 100 + 1), "status", 1001, {"from": "planned", "to": status, "note": text}),
+                                         raw_event("e%d" % (n * 100 + 2), "commented", 1001, {"text": text})]
+            cli.items_by_bot["Nova"][0]["lastEventId"] = "e%d" % (n * 100 + 2)
+            clis.append(cli)
+        self.sync(together(*clis))
+        with self.conn() as conn:
+            stored = [r[0] for r in conn.execute("SELECT text FROM events WHERE text IS NOT NULL ORDER BY item_number, event_id")]
+        self.assertEqual(stored, [t % folder.replace("/Users/someone", "~") for t in told.values() for _ in range(2)])
+        want = {"/api/view": ("q 1", "w 2"), "/api/wall": ("w 2",), "/api/board?name=%E6%9C%AA%E5%88%86%E9%A1%9E": ("q 1", "w 2", "p 3", "l 4"),
+                "/api/item/1": ("q 1",), "/api/item/2": ("w 2",), "/api/item/3": ("p 3",), "/api/item/4": ("l 4",)}
+        for home, (path, names) in [(home, w) for home in ("~", "/Users/someone") for w in want.items()]:
+            with self.subTest(home=home, path=path):
+                with self.conn() as conn:  # the second time as if it had never been masked
+                    conn.execute("UPDATE events SET text=replace(text, '~/', ?)", (home + "/",))
+                body = self.request(path)[2].decode()
+                self.assertNotIn("agent-session", body)
+                for name in names:
+                    self.assertRegex(body, "(Is|For|Made|Then) %s.png" % name)
 
     def test_a_page_that_leaves_early_writes_nothing_to_the_log(self):
         self.sync(self.cli([self.put("a.png", PNG)]))

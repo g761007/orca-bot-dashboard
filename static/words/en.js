@@ -323,6 +323,7 @@
     "item.other_site": " ({host})",
 
     "picture.gone": "No longer on this computer",
+    "picture.later": "Cannot be read right now. Try again",
     "picture.unread": {"one": "{n} picture, not synced yet", "other": "{n} pictures, not synced yet"},
     "picture.open": "Enlarge picture {n} of {of}: {name}",
     "picture.open_moving": "Enlarge animated picture {n} of {of}: {name}",

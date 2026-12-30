@@ -783,9 +783,8 @@ async function start(tab, project = "") {
     const got = [rows(), askedFor().length];
     document.querySelector(".rest").click(); await drawn();
     got.push(rows()[2], askedFor().length, document.activeElement.getAttribute("aria-label"), /未保存/.test(text("itembody")));
-    choose("en"); got.push(rows()[2]); choose("zh-Hant-TW"); // still unfolded
     await leaveItem();
-    return same(got, [[[1, null], [4, null], [4, "+6"]], 9, [10, null], 15, "放大圖片（第 5 張，共 10 張）：shot-4.png", false, [10, null]]);
+    return same(got, [[[1, null], [4, null], [4, "+6"]], 9, [10, null], 15, "放大圖片（第 5 張，共 10 張）：shot-4.png", false]);
   });
   await check("pictures: only what is nearly in sight is loaded", async () => {
     await withPictures(Array.from({ length: 12 }, () => [image(1)]), undefined, "long\n\n".repeat(200), 300);
@@ -802,11 +801,51 @@ async function start(tab, project = "") {
     return same(got, [["圖片已不在這台電腦shot-1.png", "圖片已不在這台電腦", `圖片已不在這台電腦${EVIL}`], [], 0, 0]);
   });
   await check("pictures: one that cannot be loaded or drawn never shows as a broken picture", async () => {
-    const answers = [(r) => r.ok({ error: { code: "not_found" } }, 404), (r) => r.fail(), (r) => r.ok(new Blob(["no picture"], { type: "image/png" }))];
-    await withPictures([[image(0), image(1), image(2), image(3)]], (r) => (answers[r.query.get("n")] ?? ((x) => x.ok(picture)))(r));
-    await until(() => document.querySelectorAll(".nopicture").length === 3);
+    const answers = [(r) => r.ok({ error: { code: "not_found" } }, 404), (r) => r.ok(new Blob(["no picture"], { type: "image/png" }))];
+    await withPictures([[image(0), image(1), image(2)]], (r) => (answers[r.query.get("n")] ?? ((x) => x.ok(picture)))(r));
+    await until(() => document.querySelectorAll(".nopicture").length === 2);
     const got = [[...document.querySelectorAll(".pictures>li")].map((li) => li.firstChild.className), document.querySelectorAll(".pictures img").length]; await leaveItem();
-    return same(got, [["nopicture", "nopicture", "nopicture", "thumb"], 1]);
+    return same(got, [["nopicture", "nopicture", "thumb"], 1]);
+  });
+  await check("pictures: when the service or its database does not answer, none is called gone, and each can be tried again", async () => {
+    let down = true;
+    await withPictures([[image(0), image(1)]], (r) => (!down ? r.ok(picture) : r.query.get("n") === "0" ? r.ok({ error: { code: "db_not_read" } }, 503) : r.fail()));
+    const look = () => thumbs().map((b) => [b.querySelector(".later")?.textContent ?? null, b.querySelectorAll("img").length, b.getAttribute("aria-label")]);
+    const got = [look(), document.querySelectorAll(".nopicture").length], [first, second] = thumbs();
+    first.focus(); first.click(); await drawn(); got.push(look()[0], viewer.open, askedFor().length); // still down
+    down = false; first.click(); await drawn(); got.push(look()[0], viewer.open, document.activeElement === first, look()[1][0]);
+    second.click(); second.click(); await drawn(); got.push(look()[1].slice(0, 2), viewer.open, large().text); viewer.close(); await wait(); // the second click is one on the small picture again
+    first.click(); await wait(); got.push(large().text); await leaveItem();
+    const later = "現在讀不到，按一下再試", label = (n) => `放大圖片（第 ${n} 張，共 2 張）：shot-${n - 1}.png`;
+    return same(got, [[[later, 0, `${later} · shot-0.png`], [later, 0, `${later} · shot-1.png`]], 0, [later, 0, `${later} · shot-0.png`], false, 3,
+      [null, 1, label(1)], false, true, later, [null, 1], true, "shot-1.png第 2 張，共 2 張", "shot-0.png第 1 張，共 2 張"]);
+  });
+  await check("large picture: one that cannot be read right now can be tried again there", async () => {
+    let down = false;
+    await withPictures([[image(0), image(1, { moving: true, type: "gif" })]], (r) => (down ? r.ok({}, 503) : r.ok(picture)), "", 1);
+    down = true; thumbs()[0].click(); await wait(); await soon(20);
+    const got = [large().stage, large().src, byId("picturestage").querySelectorAll(".nopicture").length]; await key("ArrowRight"); await soon(20); got.push(large().stage, large().play);
+    down = false; byId("picturestage").querySelector("button").click(); await until(() => large().src);
+    got.push(large().stage, large().play, document.activeElement.id); await leaveItem();
+    return same(got, ["現在讀不到，按一下再試", null, 0, "現在讀不到，按一下再試", null, "", "播放", "pictureclose"]);
+  });
+  await check("large picture: when the small one turns out to be gone meanwhile, the focus goes back to its place", async () => {
+    const waiting = []; await start("overview"); stage.hidden = false; reading.style.cssText = "height:3000px;overflow:auto"; openItem(1); await wait();
+    answerAtOnce = (r) => { if (r.url.includes("/api/picture")) waiting.push(r); };
+    open_("/api/item/1")[0].ok({ ...content(""), events: [event("commented", { id: "e1", text: "x", images: [image(0), image(1)], images_unread: 0 })] });
+    await until(() => waiting.length === 2);
+    thumbs()[0].focus(); thumbs()[0].click(); await wait(); await soon(20);
+    for (const r of waiting) r.ok({ error: { code: "not_found" } }, 404);
+    await until(() => document.querySelectorAll("#itembody .nopicture").length === 2);
+    const got = [document.activeElement.id]; viewer.close(); await wait(); await soon(20);
+    got.push(document.activeElement === document.querySelector("#itembody .nopicture"), dialog.open); await leaveItem();
+    return same(got, ["pictureclose", true, true]);
+  });
+  await check("pictures: a long name of one that is gone is cut in the middle and keeps its ending", async () => {
+    const names = ["a-very-long-name-of-a-picture-2026-12-30.png", "a.png", "很長的檔案名稱很長的檔案名稱.jpeg", "no ending at all", "two  spaces .png", ".png", "x"];
+    await withPictures([names.map((name) => image(0, { type: null, name }))]); document.querySelector(".rest").click(); await drawn();
+    const got = [...document.querySelectorAll("#itembody .nopicture small")].map((s) => [s.textContent, s.title, s.lastChild.textContent]); await leaveItem();
+    return same(got, names.map((name, i) => [name, name, ["2-30.png", "a.png", "檔案名稱.jpeg", " all", "ces .png", ".png", "x"][i]]));
   });
   await check("pictures: the number of those that were not synced yet", async () => {
     await start("overview"); openItem(1); await wait();

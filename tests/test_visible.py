@@ -15,7 +15,7 @@ from dashboard.orca_cli import OrcaError
 from tests.fixtures import FakeCli, dispatch_link, raw_ask, raw_event, raw_item, raw_message, raw_worker, raw_workspace
 
 MARK = "ZQ7"
-PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 40
+PNG = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\1\0\0\0\1" + b"\0" * 40
 HOUR = 3600000
 INI = """[projects]
 Fern = fern-app
@@ -264,6 +264,20 @@ class HiddenTest(Site):
         self.assertEqual(self.ask("/api/picture?item=1&comment=c1&n=0"), self.ask("/api/picture?item=999&comment=c1&n=0"))
         comment = next(e for e in self.json("/api/item/1")["events"] if e["id"] == "c1")
         self.assertEqual((comment["text"], comment["images"], comment["images_unread"]), ("plain words", [], 0))
+
+    def test_a_path_in_a_text_becomes_a_name_and_without_pictures_nothing(self):
+        path = "~/Library/Application Support/orca/agent-session-attachments/chat-1/shot.png"
+        conn = sqlite3.connect(self.db)
+        with conn:
+            conn.execute("UPDATE events SET text=? WHERE event_id='c1'", ("see %s now" % path,))
+        conn.close()
+        doc = chosen()
+        for view, pictures_, want in ((doc["views"][0], True, "see shot.png now"), (doc["views"][0], False, "see  now"),
+                                      (doc["all"], True, "see shot.png now"), (doc["all"], False, "see  now")):
+            view["pictures"], doc["active"] = pictures_, view.get("id", "all")
+            self.settings.write(doc)
+            comment = next(e for e in self.json("/api/item/1")["events"] if e["id"] == "c1")
+            self.assertEqual(comment["text"], want, (doc["active"], pictures_))
 
     def test_no_word_of_a_picture_is_left(self):
         content = {"description": "a ![shot](x.png) b", "done_means": None, "links": [{"label": "![s][1]", "url": None}], "events": [

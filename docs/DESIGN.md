@@ -117,8 +117,11 @@ Pictures stand below the text of their comment:
 - **Small ones** in rows of five, three on a phone, cut from the top. Four are shown, then "+N". Only what is nearly in sight is loaded.
 - **The large view** is a second dialog above the item window. Arrows and the arrow keys go round the pictures of the same comment. It shows the name and "2 of 5". Escape, the button or a click beside it closes only this view, and the focus returns to the small picture.
 - **Animations** can flash, so they never start by themselves. The server sends only their first frame, marked GIF, APNG or WebP; the moving file is asked for when somebody presses Play. Every GIF has that button, also one with a single frame.
-- **A picture that is gone,** cannot be read or is no picture says "No longer on this computer", with its name. There is never a broken image.
+- **A picture that is gone,** too large to show or no picture says "No longer on this computer", with its name. A long name is cut in the middle and keeps its ending. There is never a broken image.
+- **When the service or its database does not answer,** the picture is not called gone: its place says that it cannot be read right now, and a click tries again.
+- On a phone the buttons of the large view are at least 44 × 44 px.
 - The page asks with `/api/picture?item=…&comment=…&n=…` and never learns where a file is. `dashboard/pictures.py` says what is stored and which files are allowed. Whether an item can be seen is decided in one place for its texts and its pictures (`_item` in `dashboard/server.py`).
+- When the text of a comment or a status note names a file in Orca's folder by its whole path, every page shows only the name of the file. The stored text keeps the path, and other paths stay as they are.
 - Text inside a picture is not masked.
 
 ## Settings and what is hidden

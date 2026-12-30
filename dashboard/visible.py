@@ -157,6 +157,8 @@ class Seen:
                 data["bots_now"] = [b for b in data["bots_now"] if b in bots]
                 data["messages"] = []  # nothing says which project a message is about
                 data["syncs"] = [dict(s, error=_plain_error(s["error"])) for s in data["syncs"]]
+            for e in itertools.chain(*data["events"].values()):
+                e["note"] = pictures.names_only(e["note"])
             self._data = data
         return self._data
 
@@ -166,7 +168,11 @@ class Seen:
         if self.chosen and not any(it["number"] == number for it in self.data["items"]):
             return None
         content = store.load_item_content(self._conn, number)
-        return content if content is None or self.view["pictures"] else pictures.leave_out(content)
+        if content and not self.view["pictures"]:  # first, while the name of a file still stands in its folder
+            content = pictures.leave_out(content)
+        for e in content["events"] if content else ():
+            e["text"] = pictures.names_only(e["text"])
+        return content
 
     def has_bot(self, name):
         return any(it.get("bot") == name for it in self.data["items"]) if self.chosen else store.is_bot(self._conn, name)
