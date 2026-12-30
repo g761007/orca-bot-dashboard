@@ -17,7 +17,7 @@ const state = {
   kind: "month", anchor: null, trend: "months6", view: null,
   bot: "", project: "", status: "open", cond: null,
   sort: { key: "last_activity_at", dir: 1 }, page: 0, projAll: false,
-  tab: tabFromPath(), wall: null, wallBot: "", wallClosed: "7",
+  tab: tabFromPath(), wall: null, wallBot: "", wallClosed: null, // null: what the server says
   boardProject: projectFromUrl(), board: null,
   unread: null, // what was wrong with the last load, so the page shows an older answer
   syncing: false,
@@ -105,11 +105,38 @@ const firstSync = () => !!state.view && !state.view.sync.last_ok_at && !state.vi
 // Every answer of the server comes through here. An error status, or nothing within 20
 // seconds, is a failure. The server may say what is wrong, as in problemText().
 async function getJson(url, options = {}) {
+  if (leaving) return never;
   const res = await fetch(url, { ...options, signal: AbortSignal.timeout(20000) });
   const body = await res.json();
+  if (!url.startsWith("/api/status")) { // the only one that says nothing about what is shown
+    const now = res.ok ? res.headers.get("X-Page-State") : shownState;
+    if (shownState !== undefined && (now !== shownState || body.error?.code === "data_not_read")) startOver();
+    shownState = now;
+  }
+  if (leaving) return never;
   if (!res.ok) throw Object.assign(new Error(), { problem: body.error, status: res.status });
   return body;
 }
+
+// The settings page may have hidden what stands here. Then nothing of it stays, neither on the page
+// nor in memory, and no answer that is still on its way is drawn: the page empties itself and loads
+// again. It learns of it from the settings page, from another X-Page-State, from an answer that the data
+// cannot be read any more, and when the browser brings back a page that was left.
+const never = new Promise(() => {});
+let leaving = false, shownState; // shownState: of the last answer with data; undefined before the first one
+let loadPage = () => location.reload();
+function startOver() {
+  if (leaving) return;
+  leaving = true;
+  document.title = "orca-bot-dashboard";
+  document.body.replaceChildren();
+  Object.assign(state, { view: null, wall: null, board: null });
+  if (location.hash) history.replaceState(null, "", location.pathname + location.search); // the open item
+  loadPage();
+}
+const settingsNews = new BroadcastChannel("dashboard.settings");
+settingsNews.onmessage = startOver;
+window.addEventListener("pageshow", (e) => { if (e.persisted) startOver(); });
 
 let viewRequests = 0;
 async function loadView() {
@@ -133,7 +160,7 @@ async function loadView() {
   assignFaces(state.view.bots);
   redraw(render);
   loadPictures(state.view.pictures).then((news) => {
-    if (!news) return;
+    if (!news || leaving) return;
     redraw(render);
     if (dialog.open) $("itemface").innerHTML = face(shownItem.row.bot, 36); // opened by its address, before the pictures
   });
@@ -210,6 +237,7 @@ function keepPlaceAnywhere() {
 
 async function syncNow() {
   try { await fetch("/api/sync", { method: "POST" }); } catch (e) { return; }
+  if (leaving) return;
   state.syncing = true;
   renderSyncLine();
   const poll = async () => {

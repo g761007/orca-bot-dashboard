@@ -135,6 +135,9 @@ A view shows some projects and hides all others. All shows everything and is alw
 - Without pictures, an item has no pictures, no number of them, no names and no places of files, and `/api/picture` answers as if there were none.
 - The two signs of news of `/api/look` are mixed with a random value as soon as there are settings, so they tell nothing.
 - When the settings change while an answer is made, it is made again.
+- An open page keeps nothing of what may be hidden now. It empties itself at once and loads again, so an answer that is still on its way is never drawn. The settings page tells the other tabs of the same browser (`BroadcastChannel`, without any content). Any other page learns it from `X-Page-State`, a header of every answer with data that is there only with settings and is mixed like the signs of news: within 10 seconds on the project board and a minute elsewhere, while the page is seen. A page that the browser brings back loads again, too.
+- The name in the address of a single project is no title before the server knows the project. With settings, the address of a project that is not there becomes that of the project board.
+- The page sends a range of closed items only after the reader chose one. Until then the one of the view counts.
 
 **The file** is `settings.json` beside `projects.ini`, readable only for its owner and not in Git. `projects.ini` stays yours; the page never writes it. A change is written to a new file that then replaces the old one. The page sends back the state it started from (`base`, made of both files), and when one of them is another one by then, nothing is saved.
 

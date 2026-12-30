@@ -117,6 +117,11 @@ def _plain_error(text):
     return json.dumps(out) if out else None
 
 
+def mixed(*parts):
+    """A sign of change that tells nothing about parts: only this run of the program can make it again."""
+    return hmac.new(_SECRET, " ".join(map(str, parts)).encode(), "sha256").hexdigest()[:16]
+
+
 class Seen:
     """The part of the database that the active view shows. chosen: only some projects are shown."""
 
@@ -172,7 +177,7 @@ class Seen:
         state = live.state(self._conn)
         if self._mixed:
             for k in ("data", "live"):
-                state[k] = hmac.new(_SECRET, ("%s %s %s" % (k, state[k], self._mixed)).encode(), "sha256").hexdigest()[:16]
+                state[k] = mixed(k, state[k], self._mixed)
         return state
 
     def live_error(self, data):

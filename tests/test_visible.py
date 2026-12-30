@@ -235,6 +235,16 @@ class HiddenTest(Site):
         self.assertEqual([r["number"] for r in wall["asks"]["rows"]], [1])
         self.assertEqual(self.json("/api/board?name=Fern")["projects"], ["Fern", "Moss"])
 
+    def test_projects_with_recent_results_only_have_a_lane(self):
+        doc = chosen()
+        self.settings.write(doc)
+        wall = self.json("/api/wall?bot=Atlas")  # Moss: 3 is open, 4 is done
+        self.assertEqual([(l["name"], l["open"]) for l in wall["lanes"]], [("Moss", 1)])
+        doc["projects"][1]["group"] = None
+        self.settings.write(doc)
+        wall = self.json("/api/wall?bot=Nova")
+        self.assertEqual([(l["name"], l["open"], l["cells"]["closed"]["count"]) for l in wall["lanes"]], [("Fern", 1, 1)])
+
     def test_hidden_items_are_no_gap_in_the_charts(self):
         self.settings.write(chosen())
         self.assertNotIn(None, self.json("/api/wall")["week"]["entered"]["closed"][-3:])
@@ -337,6 +347,27 @@ class UnsureTest(Site):
         with mock.patch.object(server.metrics, "build_view", slow):
             self.assertNotIn(MARK, self.ask("/api/view")[2].decode())
         self.assertEqual(calls, [15, len(SHOWN)])
+
+    def test_the_state_of_a_page_changes_with_what_may_be_shown_and_says_nothing(self):
+        def states():
+            """The value of X-Page-State of every answer with data."""
+            return {dict(self.ask(p, m)[1]).get("X-Page-State") for p, m in (
+                ("/api/view", "GET"), ("/api/wall", "GET"), ("/api/board?name=Fern", "GET"), ("/api/item/1", "GET"), ("/api/look", "POST"))}
+        self.assertEqual(states(), {None})  # as before there were settings
+        self.settings.write(chosen())
+        found = states()
+        self.assertRegex("".join(found), "^[0-9a-f]{16}$")  # all have the same
+        doc = chosen()
+        doc["views"][0]["closed"] = "7"
+        self.settings.write(doc)
+        self.assertEqual(states(), found)  # hides nothing, so no open page has to start over
+        for change in ({"active": "all"}, {"order": ["p2"]}, {}):
+            self.settings.write(chosen(**change))
+            found |= states()
+        self.put(self.ini, INI.encode() + b"Oak =\n")
+        self.assertEqual(len(found | states()), 4)
+        self.put(self.settings.path, b"x")
+        self.assertEqual(states(), {None})  # that nobody knows what may be shown is said by the code
 
     def test_signs_of_news_say_nothing(self):
         plain = self.json("/api/look", "POST")

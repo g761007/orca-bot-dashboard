@@ -157,10 +157,14 @@ def _hash(*parts):
 
 
 class State:
-    """The settings of one moment. exists: there is a file, or there was one. problem: why it cannot be used."""
+    """The settings of one moment. exists: there is a file, or there was one. problem: why it cannot be used.
+    stamp: another value for any other content of the two files. shown: only when the pages may show something
+    else; the range of closed items hides nothing."""
 
-    def __init__(self, doc, exists, problem, stamp):
+    def __init__(self, doc, exists, problem, stamp, ini):
         self.doc, self.exists, self.problem, self.stamp = doc, exists, problem, stamp
+        rest = [{k: v for k, v in view.items() if k != "closed"} for view in (doc["all"], *doc["views"])]
+        self.shown = _hash(json.dumps([rest, {k: v for k, v in doc.items() if k not in ("all", "views")}]).encode(), ini)
 
     @property
     def view(self):
@@ -176,7 +180,7 @@ class Settings:
         self._marked = False  # this program has seen a file, or the note in the database that there was one
 
     def _raw(self):
-        """(bytes of the settings, None or OSError; value that changes with either file)"""
+        """(bytes of the settings, None or OSError; value that changes with either file; projects.ini)"""
         try:
             data = _read(self.path)
         except OSError as e:
@@ -187,7 +191,7 @@ class Settings:
         except OSError as e:
             ini = b"-%d" % (e.errno or 0)
         mark = b"-" if data is None else b"!" if isinstance(data, OSError) else b"+" + data
-        return data, _hash(mark, ini)
+        return data, _hash(mark, ini), ini
 
     def stamp(self):
         """Another value as soon as settings.json or projects.ini is another one."""
@@ -195,7 +199,7 @@ class Settings:
 
     def read(self, conn):
         """The settings now. Never raises for a bad file: State.problem says what is wrong."""
-        data, stamp = self._raw()
+        data, stamp, ini = self._raw()
         if not self._marked:
             self._marked = bool(conn.execute("SELECT 1 FROM settings_saved").fetchone())
             if not self._marked and data is not None:
@@ -214,7 +218,7 @@ class Settings:
                 raise SettingsError("settings_gone")
         except SettingsError as e:
             problem = e
-        return State(doc, self._marked, problem, stamp)
+        return State(doc, self._marked, problem, stamp, ini)
 
     def _mark(self, there=True):
         """Remember that there is a file. False takes it back, when the first one could not be written."""

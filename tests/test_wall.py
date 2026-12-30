@@ -172,6 +172,18 @@ class LaneTest(unittest.TestCase):
         self.assertEqual([(p["name"], p["closed"]["count"], p["last_closed_at"]) for p in w["idle"]],
                          [("Beta", 1, NOW - HOUR), ("Gamma", 0, NOW - 20 * DAY_MS)])
 
+    def test_projects_that_only_finished_something_can_have_a_lane(self):
+        items = [item(1, "done", "Alpha：x", closed=NOW - 9 * DAY_MS), item(2, "done", "Beta：x", closed=NOW - 2 * DAY_MS),
+                 item(3, "canceled", "Gamma：x", closed=NOW - DAY_MS), item(4, "done", "沒有專案", closed=NOW)]
+        plain, recent = build(items), build(items, recent=True)
+        self.assertEqual((plain["lanes"], [p["name"] for p in plain["idle"]]), ([], ["Gamma", "Beta", "Alpha", "未分類"]))
+        # the latest result first; Alpha finished nothing in these days
+        self.assertEqual([(l["name"], l["open"], numbers(l["cells"]["closed"])) for l in recent["lanes"]],
+                         [("Gamma", 0, [3]), ("Beta", 0, [2]), ("未分類", 0, [4])])
+        self.assertEqual(([p["name"] for p in recent["idle"]], recent["totals"]), (["Alpha"], plain["totals"]))
+        recent = build(items + [item(5, "planned", "Alpha：x")], recent=True)
+        self.assertEqual([l["name"] for l in recent["lanes"]], ["Alpha", "Gamma", "Beta", "未分類"])  # open ones first
+
     def test_bot_filter_applies_to_lanes_and_totals(self):
         items = [item(1, "waiting", bot="Nova"), item(2, "waiting", bot="Atlas"), item(3, "planned", "Beta：x", bot="Atlas"),
                  item(4, "done", "Beta：y", bot="Nova", closed=NOW - HOUR)]

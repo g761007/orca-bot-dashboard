@@ -133,7 +133,8 @@ def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH, now_live=Non
             content type), or None when there is nothing to show. All data for the pages leaves through here.
 
             When the settings or projects.ini change while it is being made, it is made again: an answer
-            with what was just hidden never leaves.
+            with what was just hidden never leaves. With settings, X-Page-State tells an open page that
+            it may show something that is hidden now.
             """
             for _ in range(3):
                 conn = store.connect_readonly(db_path)
@@ -146,7 +147,10 @@ def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH, now_live=Non
                 finally:
                     conn.close()
                 if owner_settings.stamp() == state.stamp:
-                    return self._send(*answer) if answer else self._fail(404, "not_found")
+                    if not answer:
+                        return self._fail(404, "not_found")
+                    headers = [("X-Page-State", visible.mixed("page", state.shown))] if state.exists else ()
+                    return self._send(*answer, headers=headers)
             self._fail(503, "data_not_read")
 
         # --- one function per address; seen (visible.Seen) is all they know of the database
@@ -170,7 +174,7 @@ def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH, now_live=Non
                 if seen.project_error:  # nothing rather than wrong lanes
                     return 200, {"project_error": seen.project_error.data(), "closed": closed, "bot": bot}
                 data, now = seen.data, sync.now_ms()
-                answer = dict(wall.build_wall(data, now, seen.project_map, closed, bot),
+                answer = dict(wall.build_wall(data, now, seen.project_map, closed, bot, seen.view["recent"]),
                               week=metrics.week_charts(data, now, bot),
                               today=metrics.today_hours(data, now, now_live.items_good_at, bot))
                 live.add_to_wall(answer, data, now_live, seen.project_map, seen.chosen)

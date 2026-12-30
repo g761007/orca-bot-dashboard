@@ -51,7 +51,8 @@ def _lane_cells(cols):
     return cells
 
 
-def build_wall(data, now_ms, project_map, closed="7", bot=None):
+def build_wall(data, now_ms, project_map, closed="7", bot=None, recent=False):
+    """recent: a project without open items has a lane, too, when something was closed in the range."""
     totals = dict.fromkeys(COLUMNS, 0)  # each item once, also when it is in two projects
     unknown_open = 0
     by_project = {}
@@ -85,7 +86,7 @@ def build_wall(data, now_ms, project_map, closed="7", bot=None):
                 row["overdue"] = is_overdue(since, now_ms)
             p["columns"][column].append(row)
 
-    lanes, idle = [], []
+    lanes, finished, idle = [], [], []
     for name, p in by_project.items():
         cols = p["columns"]
         for c in OPEN_STATUSES:  # longest in this status first, unknown last
@@ -96,12 +97,15 @@ def build_wall(data, now_ms, project_map, closed="7", bot=None):
             lanes.append({"name": name, "open": open_count,
                           "overdue": sum(r["overdue"] for r in cols["waiting"]),
                           "cells": _lane_cells(cols)})
-        else:
-            idle.append({"name": name, "last_closed_at": p["last_closed_at"],
-                         "closed": _cell(cols["closed"], IDLE_LIMIT)})
+            continue
+        project = {"name": name, "last_closed_at": p["last_closed_at"], "closed": _cell(cols["closed"], IDLE_LIMIT)}
+        (finished if recent and cols["closed"] else idle).append(project)
     # What the owner has to act on first, then what has been stuck, then size.
     lanes.sort(key=lambda l: (l["name"] == UNCATEGORIZED, -l["cells"]["needs_you"]["count"],
                               -l["overdue"], -l["open"], l["name"]))
-    idle.sort(key=lambda p: (p["name"] == UNCATEGORIZED, -(p["last_closed_at"] or 0), p["name"]))
+    for projects in (finished, idle):
+        projects.sort(key=lambda p: (p["name"] == UNCATEGORIZED, -(p["last_closed_at"] or 0), p["name"]))
+    lanes += [{"name": p["name"], "open": 0, "overdue": 0, "cells": _lane_cells(by_project[p["name"]]["columns"])}
+              for p in finished]
     return {"now": now_ms, "closed": closed, "bot": bot or "", "totals": totals,
             "unknown_open": unknown_open, "lanes": lanes, "idle": idle}
