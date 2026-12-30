@@ -1,6 +1,8 @@
 """What the settings page asks for and saves. Only this page may see it: it names what is hidden."""
+import collections
 import functools
 import hashlib
+import itertools
 
 from . import metrics, projects, settings, store, visible
 from .privacy import MASKED
@@ -31,7 +33,7 @@ class Page:
         self.items = [] if self.ini_error else data["items"]
         self._links = {} if self.ini_error else store.load_links(conn)
         self._load_content = functools.lru_cache(maxsize=None)(lambda number: store.load_item_content(conn, number))
-        listed = []
+        listed, self._idents = [], {}  # {name in lower case: id}
         in_items = [n for it in self.items for n in self._map.classify(it.get("title"), it.get("pr_refs"))]
         for name in dict.fromkeys(self._map.names + in_items):
             if name == UNCATEGORIZED or MASKED in name:
@@ -40,6 +42,7 @@ class Page:
             if record:
                 row = self.rows[record["id"]]
                 row.update(name=name, names=sorted(names.union(row["names"])), now=True)
+                self._idents[name.lower()] = record["id"]
                 continue
             if any(r["name"].lower() == name.lower() for r in listed):  # "App" and "app"
                 continue
@@ -48,32 +51,56 @@ class Page:
             self.rows[ident] = {"id": ident, "name": name, "names": sorted(names), "group": None, "into": None,
                                 "now": True, "unsure": unsure}
             listed.append(self.rows[ident])
+            self._idents[name.lower()] = ident
 
     def data(self):
         """The settings for the page. base has to come back with a change."""
-        doc = {k: v for k, v in self.state.doc.items() if k not in ("version", "projects")}
+        doc, counted = {k: v for k, v in self.state.doc.items() if k not in ("version", "projects")}, self.count(self.state.doc)
         return {
             "base": self.state.stamp, "problem": self.state.problem and self.state.problem.data(),
             "project_error": self.ini_error and self.ini_error.data(),
-            "left_out": self.count(self.state.doc)["left_out"],
+            "left_out": counted["left_out"], "items": counted["projects"],
             "synced_at": self._synced and self._synced["finished_at"], "zone": metrics.local_zone(),
             "settings": dict(doc, projects=[{k: r[k] for k in ("id", "name", "group", "into", "now", "unsure")}
                                             for r in self.rows.values()]),
         }
 
-    def count(self, doc):
+    def count(self, doc, seen=None):
         """How many items each view shows and each project has with these settings, by the rules of the pages.
         left_out: how many comments and notes of these items a view does not show."""
-        views, own, left_out = {}, {}, {}
+        seen = seen or self._seen(doc)
+        return {"views": {v: len(items) for v, (items, _) in seen.items()},
+                "projects": collections.Counter(itertools.chain(*self._projects_of_items(doc).values())),
+                "left_out": {v: sum(map(len, events.values())) for v, (_, events) in seen.items()}}
+
+    def _seen(self, doc):
+        """{view: ({numbers of its items}, {number: ids of the comments and notes it leaves out})}"""
+        out = {}
         for view in [settings.ALL] + [v["id"] for v in doc["views"]]:
             shown = visible.ShownProjects(self._map, dict(doc, active=view))
             items, events = shown.shown_items(self.items, self._links, self._load_content) if shown.chosen else (self.items, {})
-            views[view], left_out[view] = len(items), sum(map(len, events.values()))
-            if not shown.chosen:
-                for it in self.items:
-                    for ident in shown.ids(it):
-                        own[ident] = own.get(ident, 0) + 1
-        return {"views": views, "projects": own, "left_out": left_out}
+            out[view] = {it["number"] for it in items}, events
+        return out
+
+    def _projects_of_items(self, doc):
+        """{number: ids of the projects of the item, merged ones as one}"""
+        shown = visible.ShownProjects(self._map, doc)
+        return {it["number"]: shown.ids(it, self._idents) for it in self.items}
+
+    def compare(self, doc):
+        """What the settings page says before a change is saved: count() before and after, and for each view in
+        both how many items and how many comments and notes are more or less. shared: of the items that are more,
+        those that were in two projects and are in one now."""
+        before, after = self._seen(self.state.doc), self._seen(doc)
+        was, now = self._projects_of_items(self.state.doc), self._projects_of_items(doc)
+        changes = {}
+        for view in before.keys() & after.keys():
+            (old, old_out), (new, new_out) = before[view], after[view]
+            notes = [{(n, e) for n in old & new for e in out.get(n, ())} for out in (old_out, new_out)]
+            changes[view] = {"more": len(new - old), "less": len(old - new),
+                             "shared": sum(len(now[n]) < len(was[n]) for n in new - old),
+                             "notes_more": len(notes[0] - notes[1]), "notes_less": len(notes[1] - notes[0])}
+        return {"before": self.count(self.state.doc, before), "after": self.count(doc, after), "changes": changes}
 
     def changed(self, sent):
         """The new settings from what the page sent: the same, but a project is only {id, group, into}.
@@ -112,7 +139,7 @@ class Page:
 def save(owner_settings, connect, request):
     """Save what the page sent, {base, settings, start_over, try}. Raises SettingsError, and then nothing changed.
 
-    With try it saves nothing and returns what would change: {"before": Page.count(), "after": Page.count()}.
+    With try it saves nothing and returns what would change, see Page.compare().
     """
     if type(request) is not dict or set(request) - {"start_over", "try"} != {"base", "settings"}:
         raise SettingsError("settings_invalid", where="request")
@@ -126,7 +153,7 @@ def save(owner_settings, connect, request):
             page = Page(conn, state, owner_settings.projects_path)
             doc = page.changed(request["settings"])
             if request.get("try") is True:
-                return {"before": page.count(state.doc), "after": page.count(doc)}
+                return page.compare(doc)
             owner_settings.write(doc)
         finally:
             conn.close()

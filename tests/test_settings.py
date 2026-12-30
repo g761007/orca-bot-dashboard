@@ -2,8 +2,10 @@
 import json
 import os
 import socket
+import sqlite3
 import threading
 from unittest import mock
+from urllib.parse import quote
 
 from dashboard import settings
 from tests.test_visible import ALL_ITEMS, INI, MARK, SHOWN, Site, chosen
@@ -176,6 +178,100 @@ class DecideTest(SaveSite):
         self.assertEqual(self.page()["project_error"]["code"], "ini_no_section")
         self.assertEqual(self.save(lambda doc, rows, ids: doc.update(active="all"))[0], 200)
         self.assertEqual(self.file()["projects"], chosen()["projects"])
+
+
+class PreviewTest(SaveSite):
+    """What the page says before two projects are merged or separated is what is there afterwards."""
+
+    def setUp(self):
+        super().setUp()
+        self.settings.write(chosen())
+
+    def seen(self):
+        """What the pages show in the view: numbers of the items, and of the comments and notes of each."""
+        numbers = self.numbers()
+        return set(numbers), {(n, e["id"]) for n in numbers for e in self.json("/api/item/%d" % n)["events"] if e["text"]}
+
+    def assert_as_said(self, change):
+        before, answer = self.seen(), self.save(change, **{"try": True})[1]
+        self.assertEqual(before, self.seen())  # nothing happened yet
+        self.assertEqual(self.save(change)[0], 200)
+        after, said = self.seen(), answer["changes"]["v1"]
+        both = before[0] & after[0]
+        self.assertEqual((said["more"], said["less"]), (len(after[0] - before[0]), len(before[0] - after[0])))
+        self.assertEqual(said["notes_more"] - said["notes_less"], sum(n in both for n, _ in after[1]) - sum(n in both for n, _ in before[1]))
+        self.assertEqual(answer["after"]["views"]["v1"], len(after[0]))
+        self.assertEqual({k: v for k, v in answer["after"]["projects"].items() if v}, self.page()["items"])
+        for ident, n in answer["after"]["projects"].items():
+            name = next(p["name"] for p in self.page()["settings"]["projects"] if p["id"] == ident)
+            self.doc_of_all(name, n)
+        return answer
+
+    def doc_of_all(self, name, n):
+        """The project has n items on the page of one project, where everything is shown."""
+        with open(self.settings.path, "rb") as f:
+            kept = f.read()
+        self.settings.write(dict(json.loads(kept), active="all"))
+        columns = self.json("/api/board?closed=all&name=" + quote(name))["columns"]
+        self.settings.write(json.loads(kept))
+        self.assertEqual(sum(c["count"] for c in columns.values()), n, name)
+
+    def test_merging_what_is_hidden_into_what_is_shown(self):
+        def change(doc, rows, ids):
+            rows["p3"]["into"] = "p1"
+        conn = sqlite3.connect(self.db)
+        with conn:
+            conn.execute("UPDATE events SET text=? WHERE event_id='c4'", ("As in %sproject" % MARK,))
+        conn.close()
+        answer = self.assert_as_said(change)
+        self.assertEqual(answer["changes"]["v1"], {"more": 9, "less": 0, "shared": 1, "notes_more": 1, "notes_less": 0})  # 9
+        self.assertEqual(answer["changes"]["all"], {"more": 0, "less": 0, "shared": 0, "notes_more": 0, "notes_less": 0})
+        count = lambda when, ident: answer[when]["projects"][ident]
+        self.assertEqual(count("before", "p1") + count("before", "p3") - count("after", "p1"), 1)  # 9 names both
+        self.assertNotIn("p3", answer["after"]["projects"])
+
+    def test_merging_what_is_shown_into_what_is_hidden(self):
+        answer = self.assert_as_said(lambda doc, rows, ids: rows["p2"].update(into="p3"))
+        self.assertEqual(answer["changes"]["v1"]["less"], 3)  # 2, 3 and 4
+
+    def test_separating_brings_back_the_group_and_what_was_hidden(self):
+        before = self.file()
+        self.save(lambda doc, rows, ids: rows["p4"].update(into="p1"))
+        self.assertIn(8, self.numbers())
+        answer = self.assert_as_said(lambda doc, rows, ids: rows["p4"].update(into=None))
+        self.assertEqual(answer["changes"]["v1"]["less"], 2)  # 8 and 15
+        self.assertEqual((self.numbers(), self.file()["views"]), (list(SHOWN), before["views"]))
+        self.assertEqual({p["id"]: p["group"] for p in self.file()["projects"]}["p4"], "g1")
+
+    def test_a_project_that_was_never_saved_is_counted(self):
+        """Only pull requests name it, so the settings do not know it yet."""
+        ident = self.ids()[MARK + "new"]
+        self.assertEqual(self.page()["items"][ident], 1)
+        answer = self.assert_as_said(lambda doc, rows, ids: rows[ident].update(into="p1"))
+        self.assertEqual((answer["before"]["projects"][ident], answer["changes"]["v1"]["more"]), (1, 2))  # 11, and 14 with a pull request there
+
+    def test_one_in_doubt_is_counted_too(self):
+        self.put(self.ini, INI.replace("Moss = moss-app", "Moss = moss-app, fern-app").replace("Fern = fern-app", "Fern =").encode())
+        row = next(p for p in self.page()["settings"]["projects"] if p["name"] == "Moss" and p["now"])
+        self.assertTrue(self.page()["items"][row["id"]])
+        self.assert_as_said(lambda doc, rows, ids: rows["p1"].update(into=row["id"]))
+
+    def test_what_was_merged_goes_along(self):
+        self.save(lambda doc, rows, ids: rows["p2"].update(into="p1"))
+        def change(doc, rows, ids):
+            rows["p2"]["into"] = rows["p1"]["into"] = "p3"
+        self.assertEqual(self.save(change)[0], 200)
+        self.assertEqual(self.numbers(), [])  # that one is hidden
+        self.save(lambda doc, rows, ids: rows["p2"].update(into=None))
+        self.assertEqual(self.numbers(), [3, 4])
+
+    def test_a_deleted_group_hides_its_projects(self):
+        def change(doc, rows, ids):
+            doc["groups"], doc["views"][0]["groups"] = [], []
+            for row in rows.values():
+                row["group"] = None
+        self.assertEqual(self.save(change)[0], 200)
+        self.assertEqual(self.numbers(), [])
 
 
 class RefusedTest(SaveSite):

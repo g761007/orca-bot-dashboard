@@ -55,7 +55,7 @@ class ShownProjects:
         view = next((v for v in doc["views"] if v["id"] == doc["active"]), None)
         self.chosen = view is not None  # only some projects are shown
         self._groups, self._hidden = (set(view["groups"]), set(view["hidden"])) if view else (set(), set())
-        self._known, self.short_title = {}, project_map.short_title
+        self._known = {}
 
     def _look_up(self, name):
         """(name to show, record or None) of a project as the titles and projects.ini name it."""
@@ -82,10 +82,15 @@ class ShownProjects:
     def classify(self, title, pr_refs=()):
         return list(dict.fromkeys(self._look_up(n)[0] for n in self._map.classify(title, pr_refs)))
 
-    def ids(self, item):
-        """The ids of the projects of an item, as far as the settings know them."""
-        records = [self._look_up(n)[1] for n in self._map.classify(item.get("title"), item.get("pr_refs"))]
-        return {r["id"] for r in records if r}
+    def short_title(self, title, project):
+        """As ProjectMap.short_title. A title names a merged project as it was called before."""
+        name = next((n for n in self._map.classify(title) if self._look_up(n)[0] == project), project)
+        return self._map.short_title(title, name)
+
+    def ids(self, item, others):
+        """The ids of the projects of an item. others: {name in lower case: id} for those the settings do not recognise."""
+        found = {n: self._look_up(n)[1] for n in self._map.classify(item.get("title"), item.get("pr_refs"))}
+        return {r["id"] if r else others.get(n.lower()) for n, r in found.items()} - {None}
 
     def shown_items(self, items, links, load_content):
         """(the items that may be seen, {number: ids of their events that name a project that is not shown})

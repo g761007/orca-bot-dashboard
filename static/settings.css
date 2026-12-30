@@ -56,15 +56,19 @@ input[type=search]{width:200px;font-weight:400}
 /* ---- the list ---- */
 .projects,.manage,.changes{margin:0;padding:0;list-style:none}
 .projects{margin-top:var(--s3)}
-.projects li{display:flex;align-items:center;gap:var(--s3);padding:var(--s3) 0;border-top:var(--border)}
-.projects li:last-child{padding-bottom:0}
-.projects .name{display:flex;align-items:center;flex:1;gap:var(--s3);min-height:38px;cursor:pointer}
+.projects>li{display:flex;flex-wrap:wrap;align-items:center;gap:0 var(--s3);padding:var(--s3) 0;border-top:var(--border)}
+.projects>li:last-child{padding-bottom:0}
+.projects label.name{display:flex;align-items:center;flex:1;gap:var(--s3);min-height:38px;cursor:pointer}
 input[type=checkbox]{flex:none;width:17px;height:17px;margin:0 2px;accent-color:var(--accent);cursor:pointer}
 .rowend{display:flex;align-items:center;gap:var(--s3)}
 .rowend .pick select{max-width:220px}
 .sight{min-width:40px;text-align:right}
 span.sight,.sight.hiding{color:var(--dim)}
 span.sight{font-size:var(--control)}
+
+.merged{flex:1 0 100%;margin:0;padding:0 0 0 33px;list-style:none}
+.merged li{display:flex;align-items:center;gap:var(--s4);color:var(--dim)}
+.merged .name{flex:1;overflow-wrap:anywhere}
 
 /* ---- dialog ---- */
 #ask{width:min(580px,92vw)}
@@ -73,6 +77,10 @@ span.sight{font-size:var(--control)}
 .dbody{overflow-y:auto;padding:var(--s3) 28px 0}
 .dbody>*{margin:0 0 var(--s3)}
 .dfoot{flex-wrap:wrap;justify-content:flex-end;padding-bottom:var(--s6)}
+.dfoot [data-back]{margin-right:auto}
+.dbody .notice b{font-size:var(--heading)}
+.dbody [data-start]{outline:0} /* only so that a screen reader begins here */
+.dbody .pair{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--s2) var(--s4)}
 #askproblem{margin:0;padding:0 28px}
 .field{display:grid;gap:var(--s2)}
 .manage li{display:flex;align-items:center;gap:var(--s4);padding:var(--s2) 0;border-top:var(--border)}
@@ -84,12 +92,11 @@ span.sight{font-size:var(--control)}
   body>header nav{display:none} /* the name leads to the overview */
   main{width:calc(100% - 32px)}
   .card{padding:var(--s4)}
-  .flat,.choice,.round-btn,.pick select,input[type=search],.field input,.projects .name{min-height:44px}
+  .flat,.choice,.round-btn,.pick select,input[type=search],.field input,.projects label.name{min-height:44px}
   .pick::after{top:18px}
   .flat{min-width:44px}
   .row .push{margin-left:0}
-  .projects li{flex-wrap:wrap;gap:0 var(--s3)}
-  .projects .name{flex:1 0 60%}
+  .projects label.name{flex:1 0 60%}
   .rowend{flex:1 0 100%;justify-content:space-between}
   .rowend .pick select{max-width:55vw}
   .dtop,.dfoot{padding-inline:var(--s4)}

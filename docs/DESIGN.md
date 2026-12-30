@@ -70,6 +70,7 @@ Short and natural, as a product made in that language would say it, not word for
 | Settings | 設定 | 設定 | page |
 | View (what the pages show) | 檢視 | 表示 | settings |
 | Group (of projects) | 群組 | グループ | settings; without one: No group, 未分類, 未分類 |
+| Merge, Separate (projects) | 合併、拆開 | 統合、統合を解除 | settings |
 
 - **English:** sentence case, American spelling, 24-hour times, “curly quotes”, no full stop after a label. A message of the server that is put into a sentence begins with a small letter and has no full stop.
 - **繁體中文:** the words of Taiwan, full-width punctuation, 「」 for quotes, a space between Chinese and Latin letters or numbers.
@@ -162,6 +163,8 @@ A view shows some projects and hides all others. All shows everything and is alw
 - The check mark under “Switch view” is always the view that the server uses. A change is drawn when it is stored. When it is not, the page says so, keeps the old state and offers to try again or to discard it. After no answer at all it first asks the server what it has.
 - The arrow keys only move the focus along the views; Space or Enter switches. With the usual behaviour of a radio group, passing All would show everything for a moment. It is marked up as a radio group in a toolbar, the pattern in which arrows do not choose.
 - “Contents of the views” can change a view that is not in use. Moving projects to a group asks first when a view would show or hide others than before.
+- Two checked projects can be merged. The page asks which one stays, and then says how many items it will have and, for every view, how many items, comments and notes it will show more or less. Separating asks in the same way. The server counts both times by the rules of the pages (`"try": true`), so what is said is what comes. What was merged into a project goes along when that one is merged.
+- Deleting a group leaves its projects without one, so views of your own do not show them any more. The question says so.
 - How many comments and notes a view leaves out stands there, in the open section, and nowhere else.
 - When the settings became others meanwhile, the page loads them and says so. It never sends an old draft on a new state.
 
@@ -175,7 +178,7 @@ A view shows some projects and hides all others. All shows everything and is alw
 - A project that has names of two projects in the file is in doubt, and hidden, until you put it into a group. Exception: the two are merged on the settings page.
 - An alias that you move to another project puts that project in doubt for the same reason.
 - A name that is no longer in `projects.ini` still counts in titles, so a hidden project does not come back through items that name it beside another one.
-- Merging on the settings page comes after the aliases. The merged project takes the group, the place and the name of the one it is in; its own are kept for when it is separated. That a project was hidden by itself does not go along: merged into one that is shown, it is shown.
+- Merging on the settings page comes after the aliases. The merged project takes the group, the place and the name of the one it is in; its own are kept for when it is separated. That a project was hidden by itself does not go along: merged into one that is shown, it is shown. The other pages know only the project it is in: they list no name of a merged project and answer to it as to one that does not exist. The titles of items stay as they were written.
 - Saving something else decides nothing about a project in doubt.
 
 ## Faces

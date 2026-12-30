@@ -9,11 +9,11 @@ const ALL = "all", NONE = "none"; // the view that hides nothing; the filter for
 const MAX_NAME = 40;
 
 const state = {
-  doc: null, base: null, problem: null, projectError: null, leftOut: {}, syncedAt: null, zone: undefined, // from the server
+  doc: null, base: null, problem: null, projectError: null, leftOut: {}, items: {}, syncedAt: null, zone: undefined, // from the server
   unread: false,  // the settings could not be loaded
   busy: false, saved: true, failed: null, // failed: { problem, again }, the last change was not stored
   open: { view: false, projects: false }, view: null, // the view whose contents are shown
-  query: "", filter: "", picked: new Set(),
+  query: "", filter: "", picked: new Set(), unfolded: new Set(), // the projects whose merged ones are listed
 };
 
 // ---------------------------------------------------------------- the server
@@ -25,8 +25,8 @@ async function ask(options = {}) {
 }
 
 function take(answer) {
-  const { settings, base, problem, project_error, left_out, synced_at, zone } = answer;
-  Object.assign(state, { doc: settings, base, problem, projectError: project_error, leftOut: left_out, syncedAt: synced_at, unread: false });
+  const { settings, base, problem, project_error, left_out, items, synced_at, zone } = answer;
+  Object.assign(state, { doc: settings, base, problem, projectError: project_error, leftOut: left_out, items, syncedAt: synced_at, unread: false });
   try { new Intl.DateTimeFormat("en-US", { timeZone: zone }); state.zone = zone; } catch (e) { state.zone = undefined; }
   if (!state.view || !viewOf(state.doc, state.view)) state.view = state.doc.active;
   if (state.filter && state.filter !== NONE && !state.doc.groups.some((g) => g.id === state.filter)) state.filter = "";
@@ -87,6 +87,17 @@ async function save(change, more = {}) {
   return problem;
 }
 const saveHere = (change, more) => { save(change, more); };
+
+// What the server says a change would do, without storing it: { answer } or { problem }.
+async function preview(change) {
+  const doc = structuredClone(state.doc);
+  change(doc);
+  try {
+    return { answer: await request(doc, { try: true }) };
+  } catch (e) {
+    return { problem: e.problem ?? { code: "no_answer" } };
+  }
+}
 
 const reason = (problem) => (has(`server.${problem.code}`) ? problemText(problem) : t("settings.no_answer"));
 
@@ -245,7 +256,8 @@ function listHtml() {
   if (some) html += `<p>${button("flat", "pickall", tHtml("settings.pick_found", { n: list.length }))}</p>`;
   if (picked.size) {
     html += `<div class="notice bar"><span>${tHtml("settings.picked", { n: picked.size })}</span>${button("flat", "unpick", tHtml("settings.unpick"))}<span class="push row">` +
-      select("movepicked", "", t("settings.move"), [["", t("settings.move")], ...groupOptions()], "", doc.groups.length ? off() : " disabled") + "</span></div>";
+      select("movepicked", "", t("settings.move"), [["", t("settings.move")], ...groupOptions()], "", doc.groups.length ? off() : " disabled") +
+      (picked.size === 2 ? button("round-btn main", "merge", tHtml("settings.merge")) : "") + "</span></div>";
   }
   if (!list.length) return `${html}<p class="hint">${tHtml(rows(doc).length ? "settings.nothing_found" : "settings.no_projects")}</p>`;
   if (view.id !== ALL) html += `<p class="hint">${tHtml("settings.whose_state", { name: viewName(view) })}</p>`;
@@ -263,35 +275,42 @@ function rowHtml(p, view) {
     sight = button(`flat sight${shown ? "" : " hiding"}`, "sight", tHtml(shown ? "settings.shown" : "settings.hidden"),
       { id: p.id, more: ` aria-label="${esc(t(shown ? "settings.shown_long" : "settings.hidden_long", values))}"` });
   }
+  const merged = parts(p), open = state.unfolded.has(p.id);
+  const unfold = merged.length ? button("flat", "unfold", `${tHtml("settings.merged", { n: merged.length })} ${icon[open ? "close" : "open"]}`,
+    { id: p.id, more: ` aria-expanded="${open}" aria-label="${esc(t("settings.merged_into", { n: merged.length, project: name }))}"` }) : "";
+  const list = merged.length && open ? `<ul class="merged">${merged.map((x) => `<li><span class="name">${own(x.name)}</span>` +
+    `${button("flat", "separate", tHtml("settings.separate"), { id: x.id, more: ` aria-label="${esc(t("settings.separate_long", { name: ownText(x.name) }))}"` })}</li>`).join("")}</ul>` : "";
   return `<li data-project="${esc(p.id)}"><label class="name"><input type="checkbox" data-change="pick" data-id="${esc(p.id)}" data-fk="pick|${esc(p.id)}"${state.picked.has(p.id) ? " checked" : ""}>${own(p.name)}` +
-    `${isNew(p) ? ` <small class="new">${tHtml("settings.new")}</small>` : ""}${p.unsure ? ` <small class="new">${tHtml("settings.unsure")}</small>` : ""}</label>` +
-    `<span class="rowend">${select("move", p.id, t("settings.group_of", { project: name }), groupOptions(), p.group ?? NONE, state.doc.groups.length ? off() : " disabled")}${sight}</span></li>`;
+    `${isNew(p) ? ` <small class="new">${tHtml("settings.new")}</small>` : ""}${p.unsure ? ` <small class="new">${tHtml("settings.unsure")}</small>` : ""}</label>${unfold}` +
+    `<span class="rowend">${select("move", p.id, t("settings.group_of", { project: name }), groupOptions(), p.group ?? NONE, state.doc.groups.length ? off() : " disabled")}${sight}</span>${list}</li>`;
 }
 
 // ---------------------------------------------------------------- the dialog
-let inDialog = false, dialogDone = null, returnTo = null;
+let inDialog = false, dialogDone = null, dialogBack = null, dialogWaiting = "", returnTo = null;
 
-// done() is called by the main button and returns what is wrong, or null to close.
-function openDialog({ title, body, action, done, danger = false }) {
+// done() is called by the main button and returns what is wrong, or null to close. waiting is said meanwhile.
+function openDialog({ title, body, action, done, danger = false, back = null, waiting = t("settings.saving") }) {
   const dialog = $("ask");
   if (!dialog.open) returnTo = document.activeElement?.dataset.fk;
   inDialog = true;
   dialogDone = done ?? null;
+  dialogBack = back;
+  dialogWaiting = waiting;
   dialog.innerHTML = `<form class="dlg" novalidate><div class="dtop"><h2 id="asktitle">${title}</h2><button type="button" class="flat" data-close aria-label="${esc(t("item.close"))}">✕</button></div>` +
     `<div class="dbody">${body}</div><p class="warn" role="alert" id="askproblem"></p>` +
-    `<div class="dfoot"><button type="button" class="round-btn" data-close data-fk="cancel">${tHtml(done ? "settings.cancel" : "item.close")}</button>` +
+    `<div class="dfoot">${back ? `<button type="button" class="flat" data-back>${tHtml("settings.back")}</button>` : ""}<button type="button" class="round-btn" data-close data-fk="cancel">${tHtml(done ? "settings.cancel" : "item.close")}</button>` +
     `${done ? `<button class="round-btn main${danger ? " danger" : ""}" data-fk="done">${action}</button>` : ""}</div></form>`;
   if (!dialog.open) dialog.showModal();
-  (dialog.querySelector("input, select") ?? dialog.querySelector("[data-fk=cancel]")).focus();
+  (dialog.querySelector("input, select, [data-start]") ?? dialog.querySelector("[data-fk=cancel]")).focus();
 }
 
 async function finishDialog() {
   const dialog = $("ask"), main = dialog.querySelector("[data-fk=done]"), done = dialogDone;
-  if (!done || state.busy) return;
+  if (!done || state.busy || main.hasAttribute("aria-disabled")) return;
   $("askproblem").textContent = "";
-  main.textContent = t("settings.saving");
+  main.textContent = dialogWaiting;
   main.setAttribute("aria-disabled", "true");
-  const problem = await done();
+  const problem = await done(() => dialogDone === done); // whether it is still asked
   if (dialogDone !== done) return; // closed or another one by now
   if (!problem || problem.code === "settings_changed") return closeDialog();
   main.removeAttribute("aria-disabled");
@@ -307,7 +326,7 @@ $("ask").addEventListener("close", afterDialog); // Escape; it comes late, when 
 function afterDialog() {
   if (!inDialog || $("ask").open) return;
   inDialog = false;
-  dialogDone = null;
+  dialogDone = dialogBack = null;
   $("ask").replaceChildren();
   if (state.failed?.again) Object.assign(state, { failed: null, saved: true }); // it said so itself, and was given up
   draw(); // what was not stored is said on the page now
@@ -332,6 +351,94 @@ function saveAndSay(change, title, action, after = () => {}) {
   };
   if (!changes.length) return void run();
   openDialog({ title, body: changesHtml(changes), action, done: run });
+}
+
+// ---------------------------------------------------------------- merging and separating
+const nameOf = (id) => ownText(state.doc.projects.find((p) => p.id === id).name);
+const itemsOf = (id) => state.items[id] ?? 0;
+
+// What it does to the views. hiding(view) says that a project is hidden there now, or nothing.
+function effectsHtml(changes, hiding) {
+  return state.doc.views.map((view) => {
+    const c = changes[view.id], values = { view: view.name };
+    const line = (n, key, kind) => (n ? `<li class="${kind}">${hiding(view, key)}${tHtml(key, { ...values, n })}` : "");
+    const more = line(c.more, "settings.items_more", "warn-soft"), less = line(c.less, "settings.items_less", "");
+    return (more && `${more}${c.shared ? tHtml("settings.items_shared", { n: c.shared }) : ""}</li>`) + (less && `${less}</li>`) +
+      (c.notes_more ? `<li class="warn-soft">${tHtml("settings.notes_more", { ...values, n: c.notes_more })}</li>` : "") +
+      (c.notes_less ? `<li>${tHtml("settings.notes_less", { ...values, n: c.notes_less })}</li>` : "");
+  }).join("");
+}
+const changesList = (html) => (html ? `<ul class="changes">${html}</ul>` : `<p>${tHtml("settings.no_view_changes")}</p>`);
+
+// The server has other settings than this page, so the question cannot be asked any more.
+function askAgain(problem) {
+  if (problem.code === "settings_changed") {
+    Object.assign(state, { failed: { problem, again: null }, saved: false });
+    load();
+  }
+  return { ...problem, text: reason(problem) };
+}
+
+function chooseMerge(ids, into = ids[0]) {
+  const from = ids.find((id) => id !== into), title = tHtml("settings.merge");
+  const label = (id) => `${nameOf(id)} · ${ownText(state.doc.groups.find((g) => g.id === state.doc.projects.find((p) => p.id === id).group)?.name ?? t("settings.no_group"))} · ${t("settings.items", { n: itemsOf(id) })}`;
+  openDialog({
+    title, action: `${tHtml("settings.preview")} →`, waiting: t("settings.counting"),
+    body: `<p class="hint">${tHtml("settings.merge_which")}</p><div class="notice pair"><span>${tHtml("settings.merge_from")}</span><span>${own(nameOf(from))} <small>${tHtml("settings.items", { n: itemsOf(from) })}</small></span></div>` +
+      `<label class="pair"><span>${tHtml("settings.merge_keep")}</span>${select("keep", "", t("settings.merge_keep"), ids.map((id) => [id, label(id)]), into)}</label>`,
+    async done(asked) {
+      // What is merged into this one already goes along.
+      const change = (doc) => { for (const p of doc.projects) if (p.id === from || p.into === from) p.into = into; };
+      const { answer, problem } = await preview(change);
+      if (problem) return asked() ? askAgain(problem) : problem;
+      if (asked()) confirmMerge(ids, from, into, change, answer);
+      return null;
+    },
+  });
+}
+
+function confirmMerge(ids, from, into, change, { before, after, changes }) {
+  const n = (count, id) => count.projects[id] ?? 0, total = n(after, into), twice = n(before, from) + n(before, into) - total;
+  const hiding = (view, key) => tHtml("settings.hides_now", { view: view.name, project: nameOf(key === "settings.items_more" ? from : into) });
+  const items = (count) => tHtml("settings.items", { n: count });
+  openDialog({
+    title: tHtml("settings.merge"), action: tHtml("settings.merge_yes"), back: () => chooseMerge(ids, into),
+    body: `<h3 tabindex="-1" data-start>${own(nameOf(from))} → ${own(nameOf(into))}</h3>` +
+      `<p class="notice">${items(n(before, from))} + ${items(n(before, into))}${twice ? ` − ${tHtml("settings.twice", { n: twice })}` : ""} = <b>${items(total)}</b></p>` +
+      `<p class="hint">${tHtml("settings.merge_everywhere", { project: nameOf(into) })}</p>${changesList(effectsHtml(changes, hiding))}`,
+    async done() {
+      const problem = await save(change);
+      if (!problem) { state.picked.clear(); returnTo = `unfold|${into}`; }
+      return problem;
+    },
+  });
+}
+
+function separate(id) {
+  const p = state.doc.projects.find((x) => x.id === id), { into } = p, title = tHtml("settings.separate_long", { name: nameOf(id) });
+  const change = (doc) => { doc.projects.find((x) => x.id === id).into = null; };
+  openDialog({
+    title, body: "", action: tHtml("settings.preview"), waiting: t("settings.counting"),
+    async done(asked) {
+      const { answer, problem } = await preview(change);
+      if (problem) return asked() ? askAgain(problem) : problem;
+      if (!asked()) return null;
+      const n = (count, x) => tHtml("settings.items", { n: count.projects[x] ?? 0 });
+      const group = state.doc.groups.find((g) => g.id === p.group)?.name ?? t("settings.no_group");
+      openDialog({
+        title, action: tHtml("settings.separate"),
+        body: `<p class="notice" tabindex="-1" data-start>${own(nameOf(into))} ${n(answer.before, into)} → ${own(nameOf(into))} <b>${n(answer.after, into)}</b>${tHtml("common.names")}${own(nameOf(id))} <b>${n(answer.after, id)}</b></p>` +
+          `<p class="hint">${tHtml("settings.separate_back", { project: nameOf(id), group })}</p>${changesList(effectsHtml(answer.changes, () => ""))}`,
+        async done() {
+          const wrong = await save(change);
+          if (!wrong) returnTo = `pick|${id}`;
+          return wrong;
+        },
+      });
+      return null;
+    },
+  });
+  finishDialog(); // counts at once
 }
 
 function askName({ title, label, value = "", taken, action, change, after = () => {} }) {
@@ -430,6 +537,10 @@ const actions = {
       body: `<p>${tHtml("settings.delete_group", { n: inGroup(state.doc, id).length })}</p>${changesHtml(visibleChange(state.doc, after))}`, done: () => save(change),
     });
   },
+  merge: () => chooseMerge(rows(state.doc).map((p) => p.id).filter((id) => state.picked.has(id))),
+  unfold(id) { if (!state.unfolded.delete(id)) state.unfolded.add(id); drawList(); },
+  separate: (id) => separate(id),
+
   pickall() { for (const p of found()) state.picked.add(p.id); drawList(); },
   unpick() { state.picked.clear(); drawList(); },
 };
@@ -438,6 +549,7 @@ const changes = {
   view(id) { state.view = id; draw(); },
   filter(value) { state.filter = value; state.picked.clear(); drawList(); },
   pick(on, id) { state.picked[on ? "add" : "delete"](id); drawList(); },
+  keep: (id) => chooseMerge(rows(state.doc).map((p) => p.id).filter((x) => state.picked.has(x)), id),
   move: (group, id) => moveTo(group, [id]),
   movepicked: (group) => moveTo(group, [...state.picked], () => state.picked.clear()),
 };
@@ -452,6 +564,7 @@ function moveTo(value, ids, after) {
 
 document.addEventListener("click", (e) => {
   if (e.target.closest("[data-close]") || e.target === $("ask")) return closeDialog(); // the second: beside the dialog
+  if (e.target.closest("[data-back]")) return dialogBack?.();
   const el = e.target.closest("[data-act]");
   if (el && (!state.busy || el.dataset.act === "section")) actions[el.dataset.act](el.dataset.id);
 });

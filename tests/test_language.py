@@ -82,7 +82,7 @@ class WordsTest(unittest.TestCase):
     def test_nothing_is_left_untranslated(self):
         same = {"common.names", "status.in_progress", "period.day", "period.week", "period.month", "trend.period", "trend.pair",
                 "projects.none", "item.description", "item.changed", "item.other_site", "server.unexpected", "chart.value", "chart.tip", "picture.stop",
-                "page.settings", "settings.in_use", "settings.no_group"}
+                "page.settings", "settings.in_use", "settings.no_group", "settings.counting", "settings.items"}
         self.assertEqual({k for k in JA if JA[k] == ZH[k]} - same, set())
         self.assertEqual({k for k in ZH if KANA_RE.search(ZH[k])}, set())
         for key, text in JA.items():

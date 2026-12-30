@@ -51,7 +51,7 @@ const settings = (more = {}) => ({
   order: [], ...more,
 });
 let base = 0;
-const answer = (doc = settings(), more = {}) => ({ base: `b${++base}`, problem: null, project_error: null, left_out: { all: 0, v1: 3 }, synced_at: 0, zone: "UTC", settings: doc, ...more });
+const answer = (doc = settings(), more = {}) => ({ base: `b${++base}`, problem: null, project_error: null, left_out: { all: 0, v1: 3 }, items: { p1: 12, p2: 8, p3: 1 }, synced_at: 0, zone: "UTC", settings: doc, ...more });
 
 const results = [];
 const wait = () => new Promise((done) => { const c = new MessageChannel(); let n = 0; c.port1.onmessage = () => (++n < 20 ? c.port2.postMessage(0) : done()); c.port2.postMessage(0); });
@@ -77,6 +77,7 @@ async function fresh(doc, more, { closed = false } = {}) {
   requests.length = posted.length = 0;
   Object.assign(state, { doc: null, view: null, busy: false, saved: true, failed: null, query: "", filter: "", open: { view: !closed, projects: !closed } });
   state.picked.clear();
+  state.unfolded.clear();
   load();
   next().ok(answer(doc, more));
   await wait();
@@ -288,7 +289,99 @@ async function check(name, fn) {
     const words = text("ask");
     press("done");
     const { settings: s } = await accept();
-    return (/no longer show: Fern/.test(words) ? "" : words) || same([s.groups.map((g) => g.id), s.views[0].groups, s.projects.map((p) => p.group)], [["g2"], [], [null, null, "g2", null, null]]);
+    return (/no longer show: Fern/.test(words) && /2 projects in it will have no group, and views of your own will not show them/.test(words) ? "" : words) || same([s.groups.map((g) => g.id), s.views[0].groups, s.projects.map((p) => p.group)], [["g2"], [], [null, null, "g2", null, null]]);
+  });
+
+  const noChange = { more: 0, less: 0, shared: 0, notes_more: 0, notes_less: 0 };
+  const counted = (before, after, v1 = {}) => ({ before: { projects: before }, after: { projects: after }, changes: { all: noChange, v1: { ...noChange, ...v1 } } });
+
+  await check("two projects are merged after a look at what it does", async () => {
+    await fresh();
+    press("pick|p2");
+    const one = !!key("merge|");
+    press("pick|p1");
+    press("merge|");
+    const choice = [text("ask"), key("keep|").value, next() ?? null];
+    press("done");
+    const tried = next(), during = [text("ask").includes("Counting…"), text("saved"), posted.length];
+    $("ask").querySelector("form").requestSubmit(); // once is enough
+    tried.ok(counted({ p1: 12, p2: 8 }, { p1: 18 }, { more: 8, shared: 2, notes_more: 1 }));
+    await wait();
+    const words = text("ask"), sofar = requests.length;
+    press("done");
+    const sent = await accept();
+    return (/Moss 8 items.*Fern · Garden · 12 items/.test(choice[0]) ? "" : choice[0]) || same([one, choice[1], choice[2], during], [false, "p1", null, [true, "✓ Saved", 0]]) ||
+      same([tried.sent.try, tried.sent.settings.projects.map((p) => p.into), sofar], [true, [null, "p1", null, null, null], 2]) ||
+      (/Moss → Fern8 items \+ 12 items − 2 in both = 18 items/.test(words) && /“Work” hides “Moss” now\. “Work” will show 8 more items\. 2 of them are in both/.test(words) && /1 more comment/.test(words) ? "" : words) ||
+      same([sent.try, sent.settings.projects[1], $("ask").open, listed(), state.picked.size, document.activeElement.dataset.fk, posted],
+        [undefined, { id: "p2", group: "g1", into: "p1" }, false, ["p1", "p3", "p4"], 0, "unfold|p1", ["changed"]]);
+  });
+
+  await check("the other one can be kept, and there is a way back and out", async () => {
+    await fresh();
+    for (const id of ["p1", "p3"]) press(`pick|${id}`);
+    press("merge|");
+    choose("keep|", "p3");
+    const chosen = [key("keep|").value, /Fern 12 items/.test(text("ask"))];
+    press("done");
+    const { sent } = next();
+    next().ok(counted({ p1: 12, p3: 1 }, { p3: 13 }, { less: 12 }));
+    await wait();
+    const words = text("ask");
+    $("ask").querySelector("[data-back]").click();
+    const back = [key("keep|").value, next() ?? null];
+    closeDialog();
+    await wait();
+    return same([chosen, sent.settings.projects[0].into, back], [["p3", true], "p3", ["p3", null]]) ||
+      (/“Work” hides “Oak” now\. “Work” will show 12 items less/.test(words) && !/in both/.test(words) ? "" : words) || same([state.picked.size, document.activeElement.dataset.fk], [2, "merge|"]);
+  });
+
+  await check("what is merged already goes along, and a preview that comes too late opens nothing", async () => {
+    await fresh(settings({ projects: [project("p1", "Fern", "g1"), project("p2", "Moss", "g1", { into: "p1" }), project("p3", "Oak", "g2")] }));
+    for (const id of ["p1", "p3"]) press(`pick|${id}`);
+    press("merge|");
+    choose("keep|", "p3");
+    press("done");
+    const late = next();
+    closeDialog();
+    press("addgroup|");
+    late.ok(counted({}, {}));
+    await wait();
+    return same([late.sent.settings.projects.map((p) => p.into), text("asktitle")], [["p3", "p3", null], "Add a group"]);
+  });
+
+  await check("a preview that fails says why and merges nothing", async () => {
+    await fresh();
+    for (const id of ["p1", "p2"]) press(`pick|${id}`);
+    press("merge|");
+    press("done");
+    next().fail();
+    await wait();
+    const failed = [$("ask").open, text("askproblem"), key("done").textContent, posted.length];
+    press("done");
+    next().ok({ error: { code: "settings_changed" } }, 409);
+    await wait();
+    next().ok(answer());
+    await wait();
+    return same(failed, [true, "The service does not answer. It may not be running.", "Try again", 0]) ||
+      same([$("ask").open, /make the change again/.test(text("banner")), requests.filter((r) => r.method === "PUT" && !r.sent.try).length], [false, true, 0]);
+  });
+
+  await check("a merged project stands under the other one and can be separated", async () => {
+    await fresh(settings({ projects: [project("p1", "Fern", "g1"), project("p2", "Moss", "g1", { into: "p1" }), project("p3", "Oak", "g2")] }));
+    const closed = [listed(), text("list").includes("Moss"), key("unfold|p1").textContent.trim(), key("unfold|p1").getAttribute("aria-expanded")];
+    press("unfold|p1");
+    const open = [key("unfold|p1").getAttribute("aria-expanded"), text("list").includes("Moss"), document.activeElement.dataset.fk];
+    press("separate|p2");
+    const tried = next();
+    tried.ok(counted({ p1: 18 }, { p1: 12, p2: 8 }, { less: 8 }));
+    await wait();
+    const words = text("ask");
+    press("done");
+    const sent = await accept();
+    return same(closed, [["p1", "p3"], false, "1 merged", "false"]) || same(open, ["true", true, "unfold|p1"]) || same([tried.sent.try, tried.sent.settings.projects[1].into], [true, null]) ||
+      (/Fern 18 items → Fern 12 items, Moss 8 items.*in “Garden”.*“Work” will show 8 items less/.test(words) ? "" : words) ||
+      same([sent.settings.projects[1], sent.settings.views[0].hidden, listed(), document.activeElement.dataset.fk], [{ id: "p2", group: "g1", into: null }, ["p2"], ["p1", "p2", "p3"], "pick|p2"]);
   });
 
   await check("a file that cannot be used is replaced only after a question", async () => {

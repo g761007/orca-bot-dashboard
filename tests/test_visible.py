@@ -578,6 +578,47 @@ class RecognisedTest(Site):
             self.assertEqual(project_map.shown_items([{"number": 1, "title": "x", "pr_refs": ["o/r#1"]}], {}, None), ([], {}))
 
 
+class MergedTest(Site):
+    def setUp(self):
+        super().setUp()
+        now = sync.now_ms()
+        for patch in (mock.patch.object(sync, "now_ms", lambda: now), mock.patch.object(self.live, "look", lambda: None)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def bodies(self):
+        """All answers without the signs of news, which are others for any other settings."""
+        with mock.patch.object(self.handler, "protocol_version", "HTTP/1.0"):
+            return {p + q: self.ask(p + q)[2] for p, queries in ASKED.items() if p not in self.handler.POST for q in queries}
+
+    def test_no_page_knows_that_projects_were_merged(self):
+        """The answers are the same as when the other name was always an alias."""
+        for active in ("v1", "all"):
+            doc = chosen(active=active)
+            doc["projects"][1]["into"] = "p1"
+            self.settings.write(doc)
+            self.put(self.ini, INI.encode())
+            merged = self.bodies()
+            doc["projects"][0]["names"] += doc["projects"].pop(1)["names"]
+            self.settings.write(doc)
+            self.put(self.ini, INI.replace("Moss = moss-app\n", "").replace("fern-app", "fern-app, Moss, moss-app").encode())
+            self.assertEqual(merged, self.bodies(), active)
+            self.assertFalse(json.loads(merged["/api/board?name=Moss&closed=all"])["found"])
+
+    def test_the_old_name_is_no_part_of_a_short_title(self):
+        """Fern is the beginning of the other name."""
+        doc = chosen()
+        doc["projects"].append(project("p5", "Fern Gully", group=None, into="p1"))
+        self.settings.write(doc)
+        self.put(self.ini, INI.encode() + b"Fern Gully =\n")
+        conn = sqlite3.connect(self.db)
+        with conn:
+            conn.execute("UPDATE items SET title='Fern Gully - mend the gate' WHERE number=1")
+        conn.close()
+        wall = self.json("/api/wall")
+        self.assertEqual([r["title"] for l in wall["lanes"] if l["name"] == "Fern" for r in l["cells"]["needs_you"]["items"]], ["mend the gate"])
+
+
 class WriteTest(Site):
     def test_only_the_owner_can_read_the_file(self):
         self.put(self.settings.path, b"x")
