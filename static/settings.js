@@ -196,7 +196,8 @@ function switchHtml() {
     views.map((v) => {
       const on = v.id === state.doc.active;
       return button("choice", "switch", (on ? icon.check : "") + viewHtml(v), { id: v.id, more: ` role="radio" aria-checked="${on}" tabindex="${on ? 0 : -1}"` });
-    }).join("") + "</div></div>";
+    }).join("") + "</div></div>" +
+    (state.doc.groups.length ? "" : `<p class="hint">${tHtml("settings.first_steps", { projects: safeHtml(button("flat", "toprojects", tHtml("settings.projects"))) })}</p>`);
 }
 
 // A closed section holds nothing: no name, no number and no tip of what is in it.
@@ -214,7 +215,7 @@ function viewBodyHtml() {
   const line = (html) => `<p class="hint">${html}</p>`;
   let html = `<div class="row">${button("flat", "addview", `＋ ${tHtml("settings.add_view")}`)}${doc.views.length ? button("flat", "manageviews", tHtml("settings.manage_views")) : ""}`;
   if (doc.views.length) {
-    html += `<span class="push">${select("view", "", t("settings.which_view"), [ALL, ...doc.views.map((v) => v.id)].map((id) => [id, viewName(viewOf(doc, id))]), view.id)}</span>`;
+    html += `<span class="push row"><small>${tHtml("settings.editing")}</small>${select("view", "", t("settings.which_view"), [ALL, ...doc.views.map((v) => v.id)].map((id) => [id, viewName(viewOf(doc, id))]), view.id)}</span>`;
   }
   html += `</div><hr><div class="cardhead"><h3>${viewHtml(view)}</h3><small>${tHtml("settings.shows", { n: shown })}</small></div>`;
   if (view.id !== doc.active) html += line(tHtml("settings.not_in_use", { name: viewName(view) }));
@@ -249,7 +250,8 @@ const parts = (p) => state.doc.projects.filter((x) => x.into === p.id && x.now);
 
 function projectsBodyHtml() {
   const { doc } = state, groups = [...doc.groups.map((g) => [g.id, g.name]), [NONE, t("settings.no_group")]];
-  return `<p class="hint">${tHtml("settings.order")}${tHtml("settings.for_all_views")}</p><div class="row">` +
+  return `<div class="orderline"><p class="hint">${tHtml("settings.order")}${tHtml("settings.for_all_views")}</p>` +
+    `${doc.order.length ? button("round-btn", "autoorder", tHtml("settings.order_auto")) : ""}</div><div class="row">` +
     `<input type="search" data-fk="search" value="${esc(state.query)}" placeholder="${esc(t("settings.search"))}" aria-label="${esc(t("settings.search"))}">` +
     select("filter", "", t("settings.filter"), [["", t("settings.all_groups")], ...groups], state.filter) +
     `<span class="push row">${doc.groups.length ? button("flat", "managegroups", tHtml("settings.manage_groups")) : ""}${button("flat", "addgroup", `＋ ${tHtml("settings.add_group")}`)}</span></div>` +
@@ -277,6 +279,8 @@ function rowHtml(p, view) {
   const shown = isShown(view, p), name = ownText(p.name);
   const values = { project: name, view: viewName(view) };
   let sight;
+  // Three words can stand there. The column is as wide as the longest, so nothing moves when one changes.
+  const room = ["settings.shown", "settings.hidden", "settings.hidden_with_group"].map((key) => t(key)).join("\n");
   if (view.id === ALL) sight = "";
   else if (!view.groups.includes(p.group)) sight = `<span class="sight">${tHtml("settings.hidden_with_group")}</span>`;
   else {
@@ -294,7 +298,7 @@ function rowHtml(p, view) {
   const dots = button("flat dots", "menu", "•••", { id: p.id, more: `${state.busy ? "" : still} aria-haspopup="menu" aria-expanded="${state.menu === p.id}" aria-label="${esc(t("settings.more_for", { project: name }))}"` });
   return `<li data-project="${esc(p.id)}" class="${at ? "lifted" : ""}">${grip}<label class="name"><input type="checkbox" data-change="pick" data-id="${esc(p.id)}" data-fk="pick|${esc(p.id)}"${state.picked.has(p.id) ? " checked" : ""}>${own(p.name)}` +
     `${isNew(p) ? ` <small class="new">${tHtml("settings.new")}</small>` : ""}${p.unsure ? ` <small class="new">${tHtml("settings.unsure")}</small>` : ""}<b class="lands">${at ? tHtml("settings.lands", { n: at }) : ""}</b></label>${unfold}` +
-    `<span class="rowend">${select("move", p.id, t("settings.group_of", { project: name }), groupOptions(), p.group ?? NONE, state.doc.groups.length ? off() : " disabled")}${sight}</span><span class="rowmenu">${dots}${state.menu === p.id ? menuHtml(p) : ""}</span>${list}</li>`;
+    `<span class="rowend">${select("move", p.id, t("settings.group_of", { project: name }), groupOptions(), p.group ?? NONE, state.doc.groups.length ? off() : " disabled")}${sight && `<span class="sights" data-room="${esc(room)}">${sight}</span>`}</span><span class="rowmenu">${dots}${state.menu === p.id ? menuHtml(p) : ""}</span>${list}</li>`;
 }
 
 // ---------------------------------------------------------------- the order
@@ -691,6 +695,12 @@ const actions = {
     done: () => save(() => {}, { start_over: true }),
   }),
   section(id) { state.open[id] = !state.open[id]; draw(); },
+  toprojects() {
+    state.open.projects = true;
+    draw();
+    focusKey("section|projects");
+    $("projects").scrollIntoView();
+  },
   async switch(id) {
     if (id === state.doc.active) return;
     if (await save((doc) => { doc.active = id; })) return;
@@ -754,6 +764,14 @@ const actions = {
   up: (id) => moveBy(id, -1),
   down: (id) => moveBy(id, 1),
   moveto: (id) => { if (movable().length > 1) askPlace(id); },
+  autoorder: () => openDialog({ // only the order goes
+    title: tHtml("settings.order_auto"), body: `<p>${tHtml("settings.order_auto_asks")}</p>`, action: tHtml("settings.order_auto"),
+    async done() {
+      const problem = await save((doc) => { doc.order = []; });
+      if (!problem) returnTo = "section|projects"; // the button is not there any more
+      return problem;
+    },
+  }),
   unfilter() { Object.assign(state, { filter: "", query: "" }); draw(); },
 
   pickall() { for (const p of found()) state.picked.add(p.id); drawList(); },

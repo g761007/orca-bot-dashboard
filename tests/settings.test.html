@@ -257,7 +257,7 @@ async function check(name, fn) {
     const hidden = await accept();
     press("group|g1");
     const group = await accept();
-    return (/Shows 1 project.*1 project of these groups is hidden by itself.*comment that names another project.*3 comments/.test(words) ? "" : words) ||
+    return (/Shows 1 project.*1 project in these groups is hidden individually.*comment that names another project.*3 comments/.test(words) ? "" : words) ||
       same([sights, oak.tagName, oak.textContent], [["Shown", "Hidden"], "SPAN", "Hidden with its group"]) ||
       same([shown.settings.views[0].hidden, hidden.settings.views[0].hidden, group.settings.views[0].groups, group.settings.views[0].hidden], [[], ["p1"], [], ["p1"]]);
   });
@@ -480,6 +480,53 @@ async function check(name, fn) {
     await accept();
     return same(doubt, [false, false, false, "true", "Ash is to be confirmed. Move it to a group first, then it can have a place."]) || same([filtered, said], [[false, false, false, "true", no], true]) ||
       same(back, [["p1", "p2", "p5"], null]) || same(storing.slice(0, 4), [false, false, false, "true"]);
+  });
+
+  await check("back to the automatic order is asked about, and only the order goes", async () => {
+    await fresh(five());
+    const none = key("autoorder|") ?? null;
+    await fresh({ ...five(), order: ["p2", "p1", "m1", "p9", "p3", "p4"] });
+    press("autoorder|");
+    const asked = [document.activeElement.dataset.fk, /cannot be brought back.*Groups, merged projects and what is shown stay/.test(text("ask"))];
+    press("cancel"); // is data-close, too
+    await wait();
+    const no = [$("ask").open, next() ?? null, document.activeElement.dataset.fk];
+    press("autoorder|");
+    press("done");
+    const was = sendable(state.doc), { settings: s, ...rest } = await accept();
+    return same([none, asked, no], [null, ["cancel", true], [false, null, "autoorder|"]]) || same([s, Object.keys(rest)], [{ ...was, order: [] }, ["base"]]) ||
+      same([$("ask").open, key("autoorder|") ?? null, document.activeElement.dataset.fk, posted], [false, null, "section|projects", ["changed"]]);
+  });
+
+  await check("an order that could not be cleared is still there", async () => {
+    const order = ["p2", "p1", "m1", "p9", "p3", "p4"];
+    await fresh({ ...five(), order });
+    press("autoorder|");
+    press("done");
+    next().ok({ error: { code: "settings_not_written", reason: "x" } }, 500);
+    await wait();
+    const failed = [$("ask").open, /Not saved/.test(text("askproblem")), key("done").textContent, state.doc.order];
+    press("done");
+    next().ok({ error: { code: "settings_changed" } }, 409);
+    await wait();
+    next().ok(answer({ ...five(), order }));
+    await wait();
+    return same(failed, [true, true, "Try again", order]) || same([$("ask").open, /make the change again/.test(text("banner")), !!key("again|"), !!key("autoorder|")], [false, true, false, true]);
+  });
+
+  await check("without a group the page says how to begin and leads there", async () => {
+    await fresh(undefined, undefined, { closed: true });
+    const none = key("toprojects|") ?? null;
+    await fresh(settings({ groups: [], views: [], active: "all", projects: [project("p1", "Fern")] }), undefined, { closed: true });
+    const words = text("switch");
+    press("toprojects|");
+    return same([none, words, state.open, document.activeElement.dataset.fk, listed()], [null, "Switch view✓ AllAdd a group under Manage projects and move projects into it. Then choose the group under “Contents of the views”.",
+      { view: false, projects: true }, "section|projects", ["p1"]]);
+  });
+
+  await check("the menu of the views says that it is for editing", async () => {
+    await fresh();
+    return same([key("view|").closest(".row").textContent.startsWith("Editing"), document.querySelector(".sights").dataset.room], [true, "Shown\nHidden\nHidden with its group"]);
   });
 
   await check("a click beside an open menu still finds its button", async () => {

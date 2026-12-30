@@ -333,6 +333,22 @@ class OrderTest(SaveSite):
         self.save(lambda doc, rows, ids: rows["p2"].update(into=None))
         self.assertEqual(self.listed(), before)
 
+    def test_back_to_the_automatic_order_changes_nothing_else(self):
+        def other_things(doc, rows, ids):
+            rows["p2"].update(into="p1")
+            doc.update(active="v1")
+            doc["views"][0].update(hidden=["p3", "p4"], pictures=False, closed="all")
+        now = sync.now_ms()
+        with mock.patch.object(sync, "now_ms", lambda: now):
+            self.save(other_things)
+            seen = lambda: (self.file(), self.listed(), [self.ask(p)[2] for p in ("/api/view", "/api/wall", "/api/board?name=Fern", "/api/item/1")])
+            before = seen()
+            self.put_first(MARK + "merged", MARK + "new")
+            self.assertEqual((self.file()["order"][0], dict(self.file(), order=[])), ("p4", before[0]))
+            self.assertNotEqual(self.listed(), before[1])
+            self.assertEqual(self.save(lambda doc, *_: doc.update(order=[]))[0], 200)
+            self.assertEqual(seen(), before)
+
     def test_merged_before_there_was_an_order(self):
         self.save(lambda doc, rows, ids: rows["p2"].update(into="p1"))
         ids = [p["id"] for p in self.page()["settings"]["projects"]]

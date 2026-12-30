@@ -30,6 +30,8 @@ main>nav a:hover{text-decoration:none}
 /* ---- things to press ---- */
 .flat{min-height:38px;padding:0;border:0;border-radius:var(--s1);background:none;color:var(--accent);font:600 var(--control)/1.5 var(--font);cursor:pointer}
 .flat:hover{text-decoration:underline}
+.hint .flat{position:relative;min-height:0;font-size:inherit}
+.hint .flat::before{content:"";position:absolute;inset:-12px -4px} /* easier to hit */
 .flat.new,.new{color:var(--gold)}
 .arrow{width:12px;height:8px;margin-left:2px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;vertical-align:middle}
 .choices{display:flex;flex-wrap:wrap;gap:var(--s3) var(--s4);margin-top:var(--s3)}
@@ -54,6 +56,9 @@ input[type=search]{width:200px;font-weight:400}
 ::placeholder{color:var(--dim);opacity:1}
 
 /* ---- the list ---- */
+.orderline{display:flex;align-items:center;gap:var(--s2) var(--s4)}
+.orderline .hint{flex:1}
+.orderline .round-btn{flex:none}
 .projects,.manage,.changes{margin:0;padding:0;list-style:none}
 .projects{margin-top:var(--s3)}
 .projects>li{display:flex;flex-wrap:wrap;align-items:center;gap:0 var(--s3);padding:var(--s3) 0;border-top:var(--border)}
@@ -65,6 +70,8 @@ input[type=checkbox]{flex:none;width:17px;height:17px;margin:0 2px;accent-color:
 .sight{min-width:40px;text-align:right}
 span.sight,.sight.hiding{color:var(--dim)}
 span.sight{font-size:var(--control)}
+.sights{display:grid;justify-items:end}
+.sights::after{content:attr(data-room);height:0;overflow:hidden;visibility:hidden;font:600 var(--control)/1.5 var(--font);white-space:pre}
 
 .merged{flex:1 0 100%;margin:0;padding:0 50px 0 73px;list-style:none}
 .merged li{display:flex;align-items:center;gap:var(--s4);color:var(--dim)}
@@ -108,6 +115,24 @@ span.sight{font-size:var(--control)}
 .changes li{padding:var(--s1) 0}
 .warn-soft{color:var(--gold);font-weight:600}
 
+/* All rows share their columns: handle, name, merged ones, group, state, menu. */
+@media(min-width:801px){
+  .projects{display:grid;grid-template-columns:auto minmax(0,1fr) repeat(4,auto);column-gap:var(--s3)}
+  .projects>li{display:grid;grid-template-columns:subgrid;grid-column:1/-1}
+  .projects label.name{grid-column:2;min-width:0;overflow-wrap:anywhere}
+  .projects [data-act=unfold]{grid-column:3}
+  .rowend{display:contents}
+  .rowend .pick{grid-column:4}
+  .rowend .pick select{width:100%}
+  .sights{grid-column:5}
+  .rowmenu{grid-column:6}
+  .merged{grid-column:1/-1}
+}
+@media(max-width:800px){ /* two lines, so that the name keeps its room */
+  .projects label.name{flex:1 0 60%}
+  .rowend{order:1;flex:1 0 100%;justify-content:space-between}
+  .merged{order:2}
+}
 @media(max-width:600px){
   body>header nav{display:none} /* the name leads to the overview */
   main{width:calc(100% - 32px)}
@@ -115,10 +140,11 @@ span.sight{font-size:var(--control)}
   .flat,.choice,.round-btn,.pick select,input[type=search],.field input,.projects label.name{min-height:44px}
   .pick::after{top:18px}
   .flat{min-width:44px}
+  .hint .flat{min-width:0;min-height:0}
+  .orderline{flex-wrap:wrap}
+  .orderline .hint{flex-basis:100%}
   .row .push{margin-left:0}
-  .projects label.name{flex:1 0 60%}
-  .rowend{order:1;flex:1 0 100%;justify-content:space-between}
-  .merged{order:2;padding:0 0 0 87px}
+  .merged{padding:0 0 0 87px}
   .grip{width:44px;min-height:44px;margin-left:-8px}
   .menu button{min-height:44px}
   .rowend .pick select{max-width:55vw}
