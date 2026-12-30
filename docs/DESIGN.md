@@ -164,6 +164,7 @@ A view shows some projects and hides all others. All shows everything and is alw
 - The arrow keys only move the focus along the views; Space or Enter switches. With the usual behaviour of a radio group, passing All would show everything for a moment. It is marked up as a radio group in a toolbar, the pattern in which arrows do not choose.
 - “Contents of the views” can change a view that is not in use. Moving projects to a group asks first when a view would show or hide others than before.
 - Two checked projects can be merged. The page asks which one stays, and then says how many items it will have and, for every view, how many items, comments and notes it will show more or less. Separating asks in the same way. The server counts both times by the rules of the pages (`"try": true`), so what is said is what comes. What was merged into a project goes along when that one is merged.
+- The list has the order of the project board. A row is moved by its handle, with a mouse, a long press or the keys (Space takes it, the arrows move it, Enter drops it, Escape puts it back), or with the menu at its end. While the list is searched or filtered, and while something is stored, nothing can be moved. When a move is not stored, the row is back where it was.
 - Deleting a group leaves its projects without one, so views of your own do not show them any more. The question says so.
 - How many comments and notes a view leaves out stands there, in the open section, and nowhere else.
 - When the settings became others meanwhile, the page loads them and says so. It never sends an old draft on a new state.
@@ -179,6 +180,8 @@ A view shows some projects and hides all others. All shows everything and is alw
 - An alias that you move to another project puts that project in doubt for the same reason.
 - A name that is no longer in `projects.ini` still counts in titles, so a hidden project does not come back through items that name it beside another one.
 - Merging on the settings page comes after the aliases. The merged project takes the group, the place and the name of the one it is in; its own are kept for when it is separated. That a project was hidden by itself does not go along: merged into one that is shown, it is shown. The other pages know only the project it is in: they list no name of a merged project and answer to it as to one that does not exist. The titles of items stay as they were written.
+- The first move stores the place of every project, also of those that are merged, hidden or gone. They keep it unseen, so a separated project is back where it was. A project that comes later stands at the end. Until the first move the project board sorts by itself, as before. The order says nothing on the other pages: they get the rows sorted, without a number.
+- A project in doubt has no place; it is last in the list and cannot be moved.
 - Saving something else decides nothing about a project in doubt.
 
 ## Faces

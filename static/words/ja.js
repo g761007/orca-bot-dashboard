@@ -375,7 +375,7 @@
     "settings.recent": "最近完了した項目もプロジェクトボードに表示",
     "settings.recent_hint": "進行中の項目がなくても、最近の成果を確認できます。",
     "settings.waiting": "新しいプロジェクト {n} 件が未分類です",
-    "settings.for_all_views": "グループと統合はすべての表示に共通です。",
+    "settings.for_all_views": "並び順、グループ、統合はすべての表示に共通です。",
     "settings.search": "プロジェクトを検索",
     "settings.filter": "グループで絞り込む",
     "settings.all_groups": "すべてのグループ",
@@ -437,6 +437,22 @@
     "settings.items_less": "「{view}」に表示される項目が {n} 件減ります。",
     "settings.notes_more": "「{view}」に、省かれていたコメントや状態のメモが {n} 件表示されます。",
     "settings.notes_less": "「{view}」で省かれるコメントや状態のメモが {n} 件増えます。",
-    "settings.no_view_changes": "どの表示でも、表示される項目は変わりません。"
+    "settings.no_view_changes": "どの表示でも、表示される項目は変わりません。",
+    "settings.order": "ハンドルをドラッグすると、プロジェクトボードの並び順を変えられます。未終了の項目があるプロジェクトが先で、それぞれこの順に並びます。",
+    "settings.order_filtered": "検索や絞り込みの間は並び順を変えられません。",
+    "settings.unfilter": "絞り込みを解除",
+    "settings.order_unsure": "{project} は要確認です。グループに移動すると並び順を変えられます。",
+    "settings.grip": "{project} を移動",
+    "settings.more_for": "{project} のその他の操作",
+    "settings.up": "上へ移動",
+    "settings.down": "下へ移動",
+    "settings.move_to": "指定の位置へ移動…",
+    "settings.move_yes": "移動",
+    "settings.which_place": "位置（1 から {n}）",
+    "settings.lands": "{n} 番目へ移動",
+    "settings.lands_back": "離すと元の位置に戻ります",
+    "settings.at": "{project}、{of} 件中 {n} 番目",
+    "settings.picked_up": "{project} を持ち上げました。{of} 件中 {n} 番目。上下キーで移動、Enter で確定、Esc で取り消します。",
+    "settings.back_at": "取り消しました。{project}、{of} 件中 {n} 番目"
   }
 };

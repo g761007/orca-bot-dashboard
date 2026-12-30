@@ -7,7 +7,7 @@ import threading
 from unittest import mock
 from urllib.parse import quote
 
-from dashboard import settings
+from dashboard import settings, sync
 from tests.test_visible import ALL_ITEMS, INI, MARK, SHOWN, Site, chosen
 
 
@@ -272,6 +272,89 @@ class PreviewTest(SaveSite):
                 row["group"] = None
         self.assertEqual(self.save(change)[0], 200)
         self.assertEqual(self.numbers(), [])
+
+
+class OrderTest(SaveSite):
+    def setUp(self):
+        super().setUp()
+        self.settings.write(chosen(active="all"))
+
+    def listed(self):
+        """The names on the settings page that the project board can have, too."""
+        return [p["name"] for p in self.page()["settings"]["projects"] if p["into"] is None and p["now"]]
+
+    def board(self):
+        wall = self.json("/api/wall?closed=all")
+        self.assertEqual([l["open"] > 0 for l in wall["lanes"]], sorted((l["open"] > 0 for l in wall["lanes"]), reverse=True))
+        return [l["name"] for l in wall["lanes"]], [p["name"] for p in wall["idle"]]
+
+    def put_first(self, *names):
+        """As the page does it: the whole order, with some projects taken to the front."""
+        def change(doc, rows, ids):
+            first = [ids[n] for n in names]
+            doc["order"] = first + [i for i in rows if i not in first]
+        self.assertEqual(self.save(change)[0], 200)
+
+    def test_the_list_begins_with_the_order_of_the_board(self):
+        lanes, idle = self.board()
+        self.assertEqual(self.listed(), [n for n in lanes + idle if n != "未分類"])
+        self.assertNotEqual(self.listed(), sorted(self.listed()))
+        self.assertEqual(self.page()["settings"]["order"], [])
+
+    def test_what_the_page_shows_is_what_the_board_shows(self):
+        self.put_first(MARK + "merged", "Moss", MARK + "new")
+        listed, (lanes, idle) = self.listed(), self.board()
+        self.assertEqual(listed[:3], [MARK + "merged", "Moss", MARK + "new"])
+        for part in (lanes, idle):  # those with open items first, and each part in the order of the list
+            self.assertEqual([n for n in part if n != "未分類"], [n for n in listed if n in part])
+        self.assertEqual((lanes[0], lanes[-1], idle), ("Moss", "未分類", [MARK + "merged"]))
+
+    def test_the_view_decides_who_is_there_and_not_in_which_order(self):
+        self.put_first(MARK + "project", "Moss", "Fern")
+        self.save(lambda doc, rows, ids: doc.update(active="v1"))
+        self.assertEqual(self.board(), (["Moss", "Fern"], []))
+        self.put_first("Fern", "Moss")
+        self.assertEqual(self.board()[0], ["Fern", "Moss"])
+
+    def test_a_project_that_comes_later_is_last(self):
+        self.put_first("Moss")
+        self.put(self.ini, (INI + "Aaa = ten\n").encode())
+        self.assertEqual(self.listed()[-1], "Aaa")
+        self.assertEqual([n for n in self.board()[0] if n != "未分類"][-1], "Aaa")
+        self.save(lambda doc, *_: doc.update(active="all"))  # and stays there when it is stored
+        self.assertEqual(self.listed()[-1], "Aaa")
+
+    def test_a_merged_project_keeps_its_place(self):
+        self.put_first("Moss", MARK + "project", "Fern")
+        before = self.listed()
+        self.save(lambda doc, rows, ids: rows["p2"].update(into="p1"))
+        self.assertEqual(self.listed(), before[1:])
+        self.assertEqual([n for n in self.board()[0] if n in before], [n for n in before[1:] if n in self.board()[0]])
+        self.save(lambda doc, rows, ids: rows["p2"].update(into=None))
+        self.assertEqual(self.listed(), before)
+
+    def test_merged_before_there_was_an_order(self):
+        self.save(lambda doc, rows, ids: rows["p2"].update(into="p1"))
+        ids = [p["id"] for p in self.page()["settings"]["projects"]]
+        self.assertEqual(ids.index("p2"), ids.index("p1") + 1)
+
+    def test_one_in_doubt_is_last(self):
+        self.put(self.ini, INI.replace("fern-app", "fern-app, moss").replace("Moss = moss-app\n", "").encode())
+        for change in (lambda: None, lambda: self.put_first(MARK + "merged")):
+            change()
+            flags = [p["unsure"] for p in self.page()["settings"]["projects"]]
+            self.assertEqual((flags, any(flags), all(flags)), (sorted(flags), True, False))
+
+    def test_no_other_page_tells_the_place_of_a_hidden_project(self):
+        """The answers do not change when only hidden projects move, come or go."""
+        now = sync.now_ms()
+        with mock.patch.object(sync, "now_ms", lambda: now):
+            found = []
+            for order in (["p1", "p2", "p3", "p4"], ["p3", "p1", "p4", "p2"], ["p4", "p3", "p1", "p2"], ["p1", "p2"]):
+                self.settings.write(chosen(order=order))
+                found.append([self.ask(p)[2] for p in ("/api/view", "/api/wall", "/api/wall?closed=all", "/api/board?name=Fern", "/api/item/1", "/api/item/5")])
+        for other in found[1:]:
+            self.assertEqual(found[0], other)
 
 
 class RefusedTest(SaveSite):

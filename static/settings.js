@@ -14,6 +14,8 @@ const state = {
   busy: false, saved: true, failed: null, // failed: { problem, again }, the last change was not stored
   open: { view: false, projects: false }, view: null, // the view whose contents are shown
   query: "", filter: "", picked: new Set(), unfolded: new Set(), // the projects whose merged ones are listed
+  menu: null, // the project whose menu is open
+  moving: null, // { id, to, stored }: a row shown at another place, held with the keys or while it is stored
 };
 
 // ---------------------------------------------------------------- the server
@@ -53,6 +55,8 @@ others.onmessage = () => { // from the settings page in another tab
   load();
 };
 
+// The list has another order after some changes, which is no difference in the settings.
+const comparable = (doc) => JSON.stringify([sendable(doc).projects.sort((a, b) => (a.id < b.id ? -1 : 1)), { ...doc, projects: null }]);
 const sendable = (doc) => ({ ...doc, projects: doc.projects.map(({ id, group, into }) => ({ id, group, into })) });
 const request = (doc, more) => ask({ method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ base: state.base, settings: sendable(doc), ...more }) });
 
@@ -76,11 +80,11 @@ async function save(change, more = {}) {
       const now = await ask();
       if (now.base !== before) {
         take(now);
-        problem = JSON.stringify(sendable(now.settings)) === JSON.stringify(sendable(doc)) ? null : { code: "settings_changed" };
+        problem = comparable(now.settings) === comparable(doc) ? null : { code: "settings_changed" };
       }
     } catch (e) { /* the change can be tried again */ }
   }
-  state.busy = false;
+  Object.assign(state, { busy: false, moving: null });
   state.saved = !problem;
   if (problem) state.failed = { problem, again: problem.code === "settings_changed" ? null : () => saveHere(change, more) };
   draw();
@@ -153,6 +157,9 @@ const select = (act, id, label, options, value, more = "") =>
   options.map(([v, name]) => `<option value="${esc(v)}"${v === value ? " selected" : ""}>${esc(name)}</option>`).join("") + "</select></span>";
 
 function draw() {
+  endDrag();
+  if (!state.moving?.stored) state.moving = null;
+  state.menu = null;
   $("syncline").textContent = state.syncedAt == null ? "" : t("sync.last", { time: moment(state.syncedAt, "time", state.zone) });
   const saved = !state.doc || state.problem || state.unread ? "" : state.busy ? t("settings.saving") : state.saved ? `✓ ${t("settings.saved")}` : "";
   if ($("saved").textContent !== saved) $("saved").textContent = saved; // a screen reader says it only when it is news
@@ -242,7 +249,7 @@ const parts = (p) => state.doc.projects.filter((x) => x.into === p.id && x.now);
 
 function projectsBodyHtml() {
   const { doc } = state, groups = [...doc.groups.map((g) => [g.id, g.name]), [NONE, t("settings.no_group")]];
-  return `<p class="hint">${tHtml("settings.for_all_views")}</p><div class="row">` +
+  return `<p class="hint">${tHtml("settings.order")}${tHtml("settings.for_all_views")}</p><div class="row">` +
     `<input type="search" data-fk="search" value="${esc(state.query)}" placeholder="${esc(t("settings.search"))}" aria-label="${esc(t("settings.search"))}">` +
     select("filter", "", t("settings.filter"), [["", t("settings.all_groups")], ...groups], state.filter) +
     `<span class="push row">${doc.groups.length ? button("flat", "managegroups", tHtml("settings.manage_groups")) : ""}${button("flat", "addgroup", `＋ ${tHtml("settings.add_group")}`)}</span></div>` +
@@ -250,7 +257,7 @@ function projectsBodyHtml() {
 }
 
 function listHtml() {
-  const { doc, picked } = state, list = found(), view = viewOf(doc, state.view);
+  const { doc, picked } = state, list = arranged(found()), view = viewOf(doc, state.view);
   let html = doc.groups.length ? "" : `<p class="notice">${tHtml("settings.first_a_group")}</p>`;
   const some = isFiltered() && list.length && !list.every((p) => picked.has(p.id));
   if (some) html += `<p>${button("flat", "pickall", tHtml("settings.pick_found", { n: list.length }))}</p>`;
@@ -260,6 +267,7 @@ function listHtml() {
       (picked.size === 2 ? button("round-btn main", "merge", tHtml("settings.merge")) : "") + "</span></div>";
   }
   if (!list.length) return `${html}<p class="hint">${tHtml(rows(doc).length ? "settings.nothing_found" : "settings.no_projects")}</p>`;
+  if (isFiltered()) html += `<p class="hint row">${tHtml("settings.order_filtered")} ${button("flat", "unfilter", tHtml("settings.unfilter"))}</p>`;
   if (view.id !== ALL) html += `<p class="hint">${tHtml("settings.whose_state", { name: viewName(view) })}</p>`;
   return `${html}<ul class="projects">${list.map((p) => rowHtml(p, view)).join("")}</ul>`;
 }
@@ -280,9 +288,209 @@ function rowHtml(p, view) {
     { id: p.id, more: ` aria-expanded="${open}" aria-label="${esc(t("settings.merged_into", { n: merged.length, project: name }))}"` }) : "";
   const list = merged.length && open ? `<ul class="merged">${merged.map((x) => `<li><span class="name">${own(x.name)}</span>` +
     `${button("flat", "separate", tHtml("settings.separate"), { id: x.id, more: ` aria-label="${esc(t("settings.separate_long", { name: ownText(x.name) }))}"` })}</li>`).join("")}</ul>` : "";
-  return `<li data-project="${esc(p.id)}"><label class="name"><input type="checkbox" data-change="pick" data-id="${esc(p.id)}" data-fk="pick|${esc(p.id)}"${state.picked.has(p.id) ? " checked" : ""}>${own(p.name)}` +
-    `${isNew(p) ? ` <small class="new">${tHtml("settings.new")}</small>` : ""}${p.unsure ? ` <small class="new">${tHtml("settings.unsure")}</small>` : ""}</label>${unfold}` +
-    `<span class="rowend">${select("move", p.id, t("settings.group_of", { project: name }), groupOptions(), p.group ?? NONE, state.doc.groups.length ? off() : " disabled")}${sight}</span>${list}</li>`;
+  const at = state.moving?.id === p.id ? state.moving.to + 1 : 0, still = p.unsure || isFiltered() ? ' aria-disabled="true"' : "";
+  const why = p.unsure ? "settings.order_unsure" : "settings.grip";
+  const grip = button("grip", "grip", GRIP, { id: p.id, more: `${state.busy ? "" : still} aria-label="${esc(t(why, { project: name }))}"` });
+  const dots = button("flat dots", "menu", "•••", { id: p.id, more: `${state.busy ? "" : still} aria-haspopup="menu" aria-expanded="${state.menu === p.id}" aria-label="${esc(t("settings.more_for", { project: name }))}"` });
+  return `<li data-project="${esc(p.id)}" class="${at ? "lifted" : ""}">${grip}<label class="name"><input type="checkbox" data-change="pick" data-id="${esc(p.id)}" data-fk="pick|${esc(p.id)}"${state.picked.has(p.id) ? " checked" : ""}>${own(p.name)}` +
+    `${isNew(p) ? ` <small class="new">${tHtml("settings.new")}</small>` : ""}${p.unsure ? ` <small class="new">${tHtml("settings.unsure")}</small>` : ""}<b class="lands">${at ? tHtml("settings.lands", { n: at }) : ""}</b></label>${unfold}` +
+    `<span class="rowend">${select("move", p.id, t("settings.group_of", { project: name }), groupOptions(), p.group ?? NONE, state.doc.groups.length ? off() : " disabled")}${sight}</span><span class="rowmenu">${dots}${state.menu === p.id ? menuHtml(p) : ""}</span>${list}</li>`;
+}
+
+// ---------------------------------------------------------------- the order
+// All projects have one order, also those that are merged, hidden or gone, which keep their place unseen. A row is
+// moved with the pointer, with the keys on its handle or with its menu, and all three end in moveTo(). A project in
+// doubt has no place before it is decided what it is; it stands at the end.
+const GRIP = '<svg viewBox="0 0 10 16" aria-hidden="true"><path d="M2 2h.01M8 2h.01M2 8h.01M8 8h.01M2 14h.01M8 14h.01"/></svg>';
+const movable = (doc = state.doc) => rows(doc).filter((p) => !p.unsure).map((p) => p.id);
+const placeOf = (id) => movable().indexOf(id);
+
+function arranged(list) {
+  if (!state.moving) return list;
+  const { id, to } = state.moving, rest = list.filter((p) => p.id !== id);
+  return [...rest.slice(0, to), list.find((p) => p.id === id), ...rest.slice(to)];
+}
+
+function orderWith(doc, id, to) {
+  const rest = movable(doc).filter((x) => x !== id), all = doc.projects.filter((p) => !p.unsure && p.id !== id).map((p) => p.id);
+  all.splice(to < rest.length ? all.indexOf(rest[to]) : all.indexOf(rest.at(-1)) + 1, 0, id);
+  return all;
+}
+
+const say = (key, id, n = placeOf(id)) => { $("said").textContent = t(key, { project: nameOf(id), n: n + 1, of: movable().length }); };
+
+// Why no row can be moved now, or null.
+const cannotMove = (id) => (isFiltered() ? "settings.order_filtered" : state.busy ? "settings.saving" : placeOf(id) < 0 ? "settings.order_unsure" : null);
+function mayMove(id) {
+  const why = cannotMove(id);
+  if (why) $("said").textContent = t(why, { project: nameOf(id) });
+  return !why;
+}
+
+async function moveTo(id, to) { // returns what is wrong, or null
+  state.moving = null;
+  if (to === placeOf(id)) {
+    drawList();
+    say("settings.at", id);
+    return null;
+  }
+  const moving = (state.moving = { id, to, stored: true });
+  const problem = await save((doc) => { doc.order = orderWith(doc, id, to); });
+  if (state.moving === moving) state.moving = null; // was not sent
+  if (problem) return problem;
+  say("settings.at", id);
+  rowOf(id)?.scrollIntoView({ block: "nearest" });
+  return null;
+}
+function putBack(id) { // nothing was stored
+  state.moving = null;
+  drawList();
+  say("settings.back_at", id);
+}
+const rowOf = (id) => [...document.querySelectorAll("#list .projects>li")].find((li) => li.dataset.project === id);
+
+// --- the keys on the handle
+function gripKey(e, id) {
+  const held = state.moving?.id === id && !state.moving.stored ? state.moving : null, last = movable().length - 1;
+  if (e.key === " " || e.key === "Enter") {
+    e.preventDefault();
+    if (held) moveTo(id, held.to);
+    else if (e.key === " " && mayMove(id)) {
+      state.moving = { id, to: placeOf(id) };
+      drawList();
+      say("settings.picked_up", id);
+    }
+  } else if (held && (e.key === "Escape" || e.key === "Tab")) {
+    if (e.key === "Escape") e.preventDefault();
+    putBack(id);
+  } else if (held) {
+    const to = { ArrowUp: held.to - 1, ArrowDown: held.to + 1, Home: 0, End: last }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    held.to = Math.min(Math.max(to, 0), last);
+    drawList();
+    say("settings.at", id, held.to);
+    rowOf(id).scrollIntoView({ block: "nearest" });
+  }
+}
+
+// --- the pointer on the handle
+const FAR = 5, LONG = 250, EDGE = 48; // px that start it with a mouse, ms with a finger, px from the edge that scroll
+let drag = null;
+
+function gripDown(e, id) {
+  if (e.button || !e.isPrimary || !mayMove(id)) return;
+  const grip = e.target.closest("[data-act]");
+  drag = { id, grip, pointer: e.pointerId, x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY + scrollY, touch: e.pointerType === "touch", on: false };
+  grip.setPointerCapture(e.pointerId);
+  if (drag.touch) drag.timer = setTimeout(startDrag, LONG);
+}
+function startDrag() {
+  Object.assign(drag, { on: true, row: rowOf(drag.id), others: movable().filter((id) => id !== drag.id).map(rowOf), from: placeOf(drag.id) });
+  const row = drag.row.getBoundingClientRect(), list = drag.row.parentElement.getBoundingClientRect();
+  Object.assign(drag, { up: list.top - row.top - EDGE / 2, down: list.bottom - row.bottom + EDGE / 2 }); // farther out it would make the page longer
+  drag.row.classList.add("lifted");
+  followPointer();
+  drag.frame = requestAnimationFrame(scrollAtEdge);
+}
+function dragMove(e) {
+  if (e.pointerId !== drag?.pointer) return;
+  Object.assign(drag, { x: e.clientX, y: e.clientY });
+  const far = Math.hypot(drag.x - drag.startX, drag.y + scrollY - drag.startY);
+  if (drag.on) followPointer();
+  else if (drag.touch ? far > 2 * FAR : far >= FAR) drag.touch ? endDrag() : startDrag(); // a finger that moves at once wants something else
+}
+function followPointer() {
+  const { row, others, x, y, startY, from } = drag, list = row.parentElement.getBoundingClientRect();
+  row.style.transform = `translateY(${Math.min(Math.max(y + scrollY - startY, drag.up), drag.down)}px)`;
+  const out = x < list.left - EDGE / 2 || x > list.right + EDGE / 2 || y < list.top - EDGE / 2 || y > list.bottom + EDGE / 2;
+  drag.to = out ? from : others.filter((li) => { const r = li.getBoundingClientRect(); return (r.top + r.bottom) / 2 < y; }).length;
+  others.forEach((li, n) => {
+    li.classList.toggle("line-above", drag.to !== from && n === drag.to);
+    li.classList.toggle("line-below", drag.to !== from && n === others.length - 1 && drag.to > n);
+  });
+  row.querySelector(".lands").textContent = out ? t("settings.lands_back") : t("settings.lands", { n: drag.to + 1 });
+}
+function scrollAtEdge() {
+  if (!drag?.on) return;
+  const by = drag.y < EDGE ? drag.y - EDGE : Math.max(0, drag.y - innerHeight + EDGE);
+  if (by) {
+    scrollBy(0, Math.max(-EDGE, Math.min(EDGE, by)) / 3);
+    followPointer();
+  }
+  drag.frame = requestAnimationFrame(scrollAtEdge);
+}
+// Everything looks as before. Returns what was going on.
+function endDrag() {
+  const was = drag;
+  if (!was) return null;
+  drag = null;
+  clearTimeout(was.timer);
+  cancelAnimationFrame(was.frame);
+  if (was.on) {
+    was.row.classList.remove("lifted");
+    was.row.style.transform = "";
+    was.row.querySelector(".lands").textContent = "";
+    for (const li of was.others) li.classList.remove("line-above", "line-below");
+  }
+  return was;
+}
+function dropDrag(stored) {
+  const was = endDrag();
+  if (!was?.on) return;
+  focusKey(`grip|${was.id}`);
+  if (stored && was.to !== was.from) moveTo(was.id, was.to);
+  else say("settings.back_at", was.id);
+}
+
+// --- the menu at the end of a row
+function menuHtml(p) {
+  const at = placeOf(p.id), last = movable().length - 1;
+  const item = (act, key, no) => `<button type="button" role="menuitem" tabindex="-1" data-act="${act}" data-id="${esc(p.id)}" data-fk="${act}|${esc(p.id)}"${no ? ' aria-disabled="true"' : ""}>${tHtml(key)}</button>`;
+  return `<div role="menu" class="menu" aria-label="${esc(t("settings.more_for", { project: ownText(p.name) }))}">${item("up", "settings.up", at === 0)}${item("down", "settings.down", at === last)}${item("moveto", "settings.move_to", last === 0)}</div>`;
+}
+function openMenu(id) {
+  if (!mayMove(id)) return;
+  state.menu = id;
+  drawList();
+  document.querySelector("[role=menuitem]:not([aria-disabled])")?.focus();
+}
+function closeMenu(focus = true) { // without drawing the list, so that a click beside the menu still finds its button
+  const id = state.menu;
+  if (id === null) return;
+  if (focus) focusKey(`menu|${id}`);
+  state.menu = null;
+  document.querySelector("#list .menu")?.remove();
+  document.querySelector("#list .dots[aria-expanded=true]")?.setAttribute("aria-expanded", "false");
+}
+function menuKey(e) {
+  const items = [...document.querySelectorAll("#list [role=menuitem]")], at = items.indexOf(document.activeElement);
+  const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: -1 }[e.key];
+  if (e.key === "Escape" || e.key === "Tab") closeMenu(); // Tab goes on from the button
+  if (e.key !== "Tab" && (to !== undefined || e.key === "Escape")) e.preventDefault();
+  if (to !== undefined) items.at(to % items.length).focus();
+}
+function moveBy(id, by) {
+  const to = placeOf(id) + by;
+  if (to < 0 || to >= movable().length) return;
+  closeMenu();
+  moveTo(id, to);
+}
+function askPlace(id) {
+  const of = movable().length;
+  closeMenu();
+  openDialog({
+    title: tHtml("settings.grip", { project: nameOf(id) }), action: tHtml("settings.move_yes"),
+    body: `<label class="field"><span>${tHtml("settings.which_place", { n: of })}</span><input type="number" min="1" max="${of}" step="1" value="${placeOf(id) + 1}" aria-describedby="askproblem"></label>`,
+    async done() {
+      const input = $("ask").querySelector("input"), n = Number(input.value);
+      if (!Number.isInteger(n) || n < 1 || n > of) {
+        input.focus();
+        return { text: t("settings.which_place", { n: of }) };
+      }
+      return moveTo(id, n - 1);
+    },
+  });
 }
 
 // ---------------------------------------------------------------- the dialog
@@ -541,6 +749,13 @@ const actions = {
   unfold(id) { if (!state.unfolded.delete(id)) state.unfolded.add(id); drawList(); },
   separate: (id) => separate(id),
 
+  grip: (id) => { if (!drag) mayMove(id); }, // says why not
+  menu: (id) => (state.menu === id ? closeMenu() : openMenu(id)),
+  up: (id) => moveBy(id, -1),
+  down: (id) => moveBy(id, 1),
+  moveto: (id) => { if (movable().length > 1) askPlace(id); },
+  unfilter() { Object.assign(state, { filter: "", query: "" }); draw(); },
+
   pickall() { for (const p of found()) state.picked.add(p.id); drawList(); },
   unpick() { state.picked.clear(); drawList(); },
 };
@@ -550,12 +765,12 @@ const changes = {
   filter(value) { state.filter = value; state.picked.clear(); drawList(); },
   pick(on, id) { state.picked[on ? "add" : "delete"](id); drawList(); },
   keep: (id) => chooseMerge(rows(state.doc).map((p) => p.id).filter((x) => state.picked.has(x)), id),
-  move: (group, id) => moveTo(group, [id]),
-  movepicked: (group) => moveTo(group, [...state.picked], () => state.picked.clear()),
+  move: (group, id) => moveToGroup(group, [id]),
+  movepicked: (group) => moveToGroup(group, [...state.picked], () => state.picked.clear()),
 };
 const drawList = () => put("list", listHtml());
 
-function moveTo(value, ids, after) {
+function moveToGroup(value, ids, after) {
   const group = value === NONE ? null : value;
   const change = (doc) => { for (const p of doc.projects) if (ids.includes(p.id)) p.group = group; };
   saveAndSay(change, tHtml("settings.move_title", { n: ids.length, group: group ? state.doc.groups.find((g) => g.id === group).name : t("settings.no_group") }), tHtml("settings.move"), after);
@@ -591,6 +806,27 @@ $("switch").addEventListener("keydown", (e) => {
   next.tabIndex = 0;
   next.focus();
 });
+
+$("projects").addEventListener("keydown", (e) => {
+  const grip = e.target.closest("[data-act=grip]");
+  if (grip) gripKey(e, grip.dataset.id);
+  else if (e.target.closest("[role=menu]")) menuKey(e);
+});
+document.addEventListener("pointerdown", (e) => {
+  if (state.moving && !state.moving.stored) return putBack(state.moving.id); // held with the keys
+  if (state.menu !== null && !e.target.closest(".rowmenu")) closeMenu(false);
+  const grip = e.target.closest("[data-act=grip]");
+  if (grip) gripDown(e, grip.dataset.id);
+});
+document.addEventListener("pointermove", dragMove);
+document.addEventListener("pointerup", (e) => { if (e.pointerId === drag?.pointer) dropDrag(true); });
+for (const type of ["pointercancel", "lostpointercapture"]) document.addEventListener(type, (e) => { if (e.pointerId === drag?.pointer) dropDrag(false); });
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || !drag) return;
+  e.preventDefault();
+  dropDrag(false);
+});
+document.addEventListener("contextmenu", (e) => { if (e.target.closest("[data-act=grip]")) e.preventDefault(); }); // a long press
 
 // ---------------------------------------------------------------- start
 function drawWords() {

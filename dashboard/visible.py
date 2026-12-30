@@ -56,6 +56,9 @@ class ShownProjects:
         self.chosen = view is not None  # only some projects are shown
         self._groups, self._hidden = (set(view["groups"]), set(view["hidden"])) if view else (set(), set())
         self._known = {}
+        self._order = {ident: n for n, ident in enumerate(doc["order"])}
+        self._came = {ident: n for n, ident in enumerate(self._records)}
+        self._listed = {name: n for n, name in enumerate(project_map.names)}
 
     def _look_up(self, name):
         """(name to show, record or None) of a project as the titles and projects.ini name it."""
@@ -87,10 +90,26 @@ class ShownProjects:
         name = next((n for n in self._map.classify(title) if self._look_up(n)[0] == project), project)
         return self._map.short_title(title, name)
 
+    def id_of(self, name, others):
+        """The id of a project. others: {name in lower case: id} for those the settings do not recognise."""
+        record = self._look_up(name)[1]
+        return record["id"] if record else others.get(name.lower())
+
     def ids(self, item, others):
-        """The ids of the projects of an item. others: {name in lower case: id} for those the settings do not recognise."""
-        found = {n: self._look_up(n)[1] for n in self._map.classify(item.get("title"), item.get("pr_refs"))}
-        return {r["id"] if r else others.get(n.lower()) for n, r in found.items()} - {None}
+        """The ids of the projects of an item."""
+        return {self.id_of(n, others) for n in self._map.classify(item.get("title"), item.get("pr_refs"))} - {None}
+
+    @property
+    def place(self):
+        """What to sort the names of projects by when the owner put them in an order, else None. New ones come
+        after all others, in the order in which they came."""
+        return self._place if self._order else None
+
+    def _place(self, name):
+        record = self._look_up(name)[1]
+        if not record:
+            return 2, self._listed.get(name, len(self._listed))
+        return (0, self._order[record["id"]]) if record["id"] in self._order else (1, self._came[record["id"]])
 
     def shown_items(self, items, links, load_content):
         """(the items that may be seen, {number: ids of their events that name a project that is not shown})
@@ -188,6 +207,11 @@ class Seen:
             self.project_map = ShownProjects(self.project_map, state.doc)
         self.chosen = state.doc["active"] != ALL
         self._data, self._left_out = None, {}
+
+    @property
+    def place(self):
+        """ShownProjects.place, or None without settings."""
+        return getattr(self.project_map, "place", None)
 
     @property
     def data(self):

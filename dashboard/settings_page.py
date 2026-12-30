@@ -4,7 +4,7 @@ import functools
 import hashlib
 import itertools
 
-from . import metrics, projects, settings, store, visible
+from . import metrics, projects, settings, store, sync, visible, wall
 from .privacy import MASKED
 from .projects import UNCATEGORIZED
 from .settings import SettingsError
@@ -31,6 +31,7 @@ class Page:
         data = store.load_all(conn)
         self._synced = metrics.last_ok_sync(data)
         self.items = [] if self.ini_error else data["items"]
+        self._events = data["events"]
         self._links = {} if self.ini_error else store.load_links(conn)
         self._load_content = functools.lru_cache(maxsize=None)(lambda number: store.load_item_content(conn, number))
         listed, self._idents = [], {}  # {name in lower case: id}
@@ -62,8 +63,21 @@ class Page:
             "left_out": counted["left_out"], "items": counted["projects"],
             "synced_at": self._synced and self._synced["finished_at"], "zone": metrics.local_zone(),
             "settings": dict(doc, projects=[{k: r[k] for k in ("id", "name", "group", "into", "now", "unsure")}
-                                            for r in self.rows.values()]),
+                                            for r in self._in_order()]),
         }
+
+    def _in_order(self):
+        """The rows in the order the owner made, or else in that of the project board where everything is shown.
+        A merged project follows the one it is in, unless it has a place of its own. One in doubt is last: it
+        has no place before it is decided what it is."""
+        order = {ident: (n,) for n, ident in enumerate(self.state.doc["order"])}
+        if not order:
+            shown = visible.ShownProjects(self._map, dict(self.state.doc, active=settings.ALL))
+            board = wall.build_wall({"items": self.items, "events": self._events}, sync.now_ms(), shown, closed="all")
+            ids = [shown.id_of(p["name"], self._idents) for p in board["lanes"] + board["idle"]]
+            order = {ident: (n,) for n, ident in enumerate(dict.fromkeys(filter(None, ids)))}  # 未分類 has none
+            order.update({r["id"]: order[r["into"]] + (0,) for r in self.rows.values() if r["into"] in order})
+        return sorted(self.rows.values(), key=lambda r: (r["unsure"], order.get(r["id"], (len(order),))))
 
     def count(self, doc, seen=None):
         """How many items each view shows and each project has with these settings, by the rules of the pages.

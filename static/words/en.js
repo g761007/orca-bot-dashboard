@@ -374,7 +374,7 @@
     "settings.recent": "Include recently completed items on the project board",
     "settings.recent_hint": "Recent results stay in sight when nothing is in progress.",
     "settings.waiting": {"one": "{n} new project without a group", "other": "{n} new projects without a group"},
-    "settings.for_all_views": "Groups and merged projects count in all views.",
+    "settings.for_all_views": " The order, groups and merged projects count in all views.",
     "settings.search": "Search projects",
     "settings.filter": "Filter by group",
     "settings.all_groups": "All groups",
@@ -436,6 +436,22 @@
     "settings.items_less": {"one": " “{view}” will show {n} item less.", "other": " “{view}” will show {n} items less."},
     "settings.notes_more": {"one": "“{view}” will show {n} more comment or status note that was left out.", "other": "“{view}” will show {n} more comments or status notes that were left out."},
     "settings.notes_less": {"one": "“{view}” will leave out {n} more comment or status note.", "other": "“{view}” will leave out {n} more comments or status notes."},
-    "settings.no_view_changes": "The views show the same items as before."
+    "settings.no_view_changes": "The views show the same items as before.",
+    "settings.order": "Drag a handle to change the order on the project board. Projects with open items come first, and each part follows this order.",
+    "settings.order_filtered": "The order cannot be changed while you search or filter.",
+    "settings.unfilter": "Clear the filter",
+    "settings.order_unsure": "{project} is to be confirmed. Move it to a group first, then it can have a place.",
+    "settings.grip": "Move {project}",
+    "settings.more_for": "More for {project}",
+    "settings.up": "Move up",
+    "settings.down": "Move down",
+    "settings.move_to": "Move to position…",
+    "settings.move_yes": "Move",
+    "settings.which_place": "Position (1 to {n})",
+    "settings.lands": "To position {n}",
+    "settings.lands_back": "Let go to put it back",
+    "settings.at": "{project}, position {n} of {of}",
+    "settings.picked_up": "{project} picked up, position {n} of {of}. Move it with the arrow keys, drop it with Enter, cancel with Escape.",
+    "settings.back_at": "Canceled. {project}, position {n} of {of}"
   }
 };

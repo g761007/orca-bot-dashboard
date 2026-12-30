@@ -292,6 +292,204 @@ async function check(name, fn) {
     return (/no longer show: Fern/.test(words) && /2 projects in it will have no group, and views of your own will not show them/.test(words) ? "" : words) || same([s.groups.map((g) => g.id), s.views[0].groups, s.projects.map((p) => p.group)], [["g2"], [], [null, null, "g2", null, null]]);
   });
 
+  // --- the order
+  const move = (el, type, x, y, more = {}) => el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, isPrimary: true, button: 0, clientX: x, clientY: y, ...more }));
+  Element.prototype.setPointerCapture = () => {}; // these pointers are not real
+  const strike = (k) => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+  const middle = (id) => { const r = rowOf(id).getBoundingClientRect(); return [r.left + 5, (r.top + r.bottom) / 2]; };
+  const order = (sent) => sent.settings.order;
+  // The server lists the projects in their order.
+  async function acceptMove() {
+    const r = next(), doc = stored(r.sent);
+    doc.projects.sort((a, b) => doc.order.indexOf(a.id) - doc.order.indexOf(b.id));
+    r.ok(answer(doc));
+    await wait();
+    return r.sent;
+  }
+  const five = () => settings({ projects: [project("p1", "Fern", "g1"), project("m1", "Old", "g1", { into: "p1" }), project("p2", "Moss", "g1"), project("p9", "Gone", "g1", { now: false }), project("p3", "Oak", "g2"), project("p4", "Pine")] });
+
+  await check("a mouse moves a row after 5 pixels, and what is said on the way is what comes", async () => {
+    await fresh(five());
+    let [x, y] = middle("p4");
+    const grip = key("grip|p4");
+    move(grip, "pointerdown", x, y);
+    move(grip, "pointermove", x, y - 4);
+    const four = document.querySelector(".lifted");
+    [, y] = middle("p2");
+    move(grip, "pointermove", x, y - 1);
+    const over = [text("list").match(/To position (\d)/)[1], document.querySelector(".line-above").dataset.project, listed().join()];
+    move(grip, "pointerup", x, y - 1);
+    const during = [listed(), text("saved"), key("grip|p1").getAttribute("aria-disabled"), text("said")];
+    const sent = await acceptMove();
+    return same([four, over, during], [null, ["2", "p2", "p1,p2,p3,p4"], [["p1", "p4", "p2", "p3"], "Saving…", "true", ""]]) ||
+      same([order(sent), listed(), text("said"), document.activeElement.dataset.fk], [["p1", "m1", "p4", "p2", "p9", "p3"], ["p1", "p4", "p2", "p3"], "Pine, position 2 of 4", "grip|p4"]) ||
+      same(listed().indexOf("p4") + 1, Number(over[0]));
+  });
+
+  await check("a finger has to stay for a moment", async () => {
+    await fresh(five());
+    const [x, y] = middle("p1"), [, down] = middle("p4"), touch = { pointerType: "touch" }, grip = key("grip|p1");
+    move(grip, "pointerdown", x, y, touch);
+    move(grip, "pointermove", x, y + 30, touch); // scrolls or misses
+    await new Promise((done) => setTimeout(done, 300));
+    const early = document.querySelector(".lifted");
+    move(grip, "pointerup", x, y + 30, touch);
+    move(grip, "pointerdown", x, y, touch);
+    await new Promise((done) => setTimeout(done, 300));
+    const late = document.querySelector(".lifted")?.dataset.project;
+    move(grip, "pointermove", x, down + 1, touch);
+    const line = document.querySelector(".line-below").dataset.project;
+    move(grip, "pointerup", x, down + 1, touch);
+    const sent = await acceptMove();
+    return same([early, late, line, order(sent), listed()], [null, "p1", "p4", ["m1", "p2", "p9", "p3", "p4", "p1"], ["p2", "p3", "p4", "p1"]]);
+  });
+
+  await check("Escape, an interruption and a drop beside the list put the row back", async () => {
+    await fresh(five());
+    const [x, y] = middle("p1"), [, down] = middle("p3"), bad = [];
+    const ends = { escape: () => strike("Escape"), cancel: (g) => move(g, "pointercancel", x, down), lost: (g) => move(g, "lostpointercapture", x, down),
+      beside: (g) => { move(g, "pointermove", x - 400, down); move(g, "pointerup", x - 400, down); }, redraw: () => draw() };
+    for (const [name, end] of Object.entries(ends)) {
+      const grip = key("grip|p1");
+      grip.focus();
+      move(grip, "pointerdown", x, y);
+      move(grip, "pointermove", x, down);
+      const lifted = !!document.querySelector(".lifted");
+      end(grip);
+      move(grip, "pointerup", x, down);
+      if (!lifted || document.querySelector(".lifted, .line-above, .line-below") || rowOf("p1").style.transform || next() || listed().join() !== "p1,p2,p3,p4") bad.push(name);
+      if (name !== "redraw" && text("said") !== "Canceled. Fern, position 1 of 4") bad.push(`${name}: ${text("said")}`);
+      $("said").textContent = "";
+    }
+    return bad.join();
+  });
+
+  await check("a row that is dragged far below does not make the page longer", async () => {
+    await fresh(five());
+    const [x, y] = middle("p1"), grip = key("grip|p1"), high = document.querySelector(".projects").getBoundingClientRect().height;
+    move(grip, "pointerdown", x, y);
+    move(grip, "pointermove", x, y + 5000);
+    const by = parseFloat(rowOf("p1").style.transform.slice(11)), words = text("list").includes("Let go to put it back");
+    strike("Escape");
+    move(grip, "pointerup", x, y);
+    return same([by > 0 && by < high, words], [true, true]);
+  });
+
+  await check("the keys take a row, move it, drop it and put it back", async () => {
+    await fresh(five());
+    key("grip|p3").focus();
+    strike("ArrowUp"); // not taken yet
+    const before = listed().join();
+    strike(" ");
+    const said = [text("said")];
+    for (const k of ["ArrowUp", "ArrowUp", "ArrowUp"]) strike(k);
+    said.push(text("said"), listed().join(), document.activeElement.dataset.fk);
+    strike("Escape");
+    said.push(text("said"), listed().join(), next() ?? null);
+    strike(" ");
+    strike("End");
+    strike("Tab");
+    said.push(listed().join());
+    strike(" ");
+    strike("Home");
+    strike("Enter");
+    const sent = await acceptMove();
+    return same([before, ...said], ["p1,p2,p3,p4", "Oak picked up, position 3 of 4. Move it with the arrow keys, drop it with Enter, cancel with Escape.", "Oak, position 1 of 4", "p3,p1,p2,p4", "grip|p3",
+      "Canceled. Oak, position 3 of 4", "p1,p2,p3,p4", null, "p1,p2,p3,p4"]) || same([order(sent), listed(), document.activeElement.dataset.fk, text("said")], [["p3", "p1", "m1", "p2", "p9", "p4"], ["p3", "p1", "p2", "p4"], "grip|p3", "Oak, position 1 of 4"]);
+  });
+
+  await check("the menu moves up, down and to a position", async () => {
+    await fresh(five());
+    press("menu|p1");
+    const first = [key("up|p1").getAttribute("aria-disabled"), document.activeElement.dataset.fk];
+    key("up|p1").click();
+    const nothing = next() ?? null;
+    strike("ArrowDown");
+    const second = document.activeElement.dataset.fk;
+    strike("Escape");
+    const closed = [document.querySelector("[role=menu]"), document.activeElement.dataset.fk, key("menu|p1").getAttribute("aria-expanded")];
+    press("menu|p1");
+    key("down|p1").click();
+    await acceptMove();
+    const down = [listed().join(), document.activeElement.dataset.fk];
+    press("menu|p4");
+    const last = key("down|p4").getAttribute("aria-disabled");
+    key("moveto|p4").click();
+    const input = () => $("ask").querySelector("input"), wrong = [];
+    for (const v of ["0", "5", "1.5", ""]) {
+      input().value = v;
+      press("done");
+      await wait();
+      wrong.push(text("askproblem"));
+    }
+    input().value = "1";
+    press("done");
+    await acceptMove();
+    return same([first, nothing, second, closed], [["true", "down|p1"], null, "moveto|p1", [null, "menu|p1", "false"]]) || same([down, last, wrong], [["p2,p1,p3,p4", "menu|p1"], "true", Array(4).fill("Position (1 to 4)")]) ||
+      same([listed().join(), $("ask").open, document.activeElement.dataset.fk, text("said")], ["p4,p2,p1,p3", false, "menu|p4", "Pine, position 1 of 4"]);
+  });
+
+  await check("a move that is not stored goes back and can be tried again", async () => {
+    await fresh(five());
+    key("grip|p1").focus();
+    for (const k of [" ", "ArrowDown", "Enter"]) strike(k);
+    const during = listed().join();
+    next().ok({ error: { code: "settings_not_written", reason: "x" } }, 500);
+    await wait();
+    const after = [listed().join(), /Not saved/.test(text("banner")), text("said").startsWith("Fern, position 1")];
+    press("again|");
+    const sent = await acceptMove();
+    return same([during, after, order(sent), listed().join()], ["p2,p1,p3,p4", ["p1,p2,p3,p4", true, false], ["m1", "p2", "p9", "p1", "p3", "p4"], "p2,p1,p3,p4"]);
+  });
+
+  await check("a move without an answer that was stored is no other settings", async () => {
+    await fresh(five());
+    key("grip|p1").focus();
+    for (const k of [" ", "End", "Enter"]) strike(k);
+    const { sent } = next(), doc = stored(sent);
+    next().fail();
+    await wait();
+    doc.projects.sort((a, b) => doc.order.indexOf(a.id) - doc.order.indexOf(b.id));
+    next().ok(answer(doc));
+    await wait();
+    return same([text("banner"), listed().join()], ["", "p2,p3,p4,p1"]);
+  });
+
+  await check("nothing moves while the list is searched, filtered or stored, or when in doubt", async () => {
+    await fresh(settings({ projects: [project("p1", "Fern", "g1"), project("p2", "Moss", "g1"), project("p5", "Ash", null, { unsure: true })] }));
+    const tryAll = (id) => {
+      const [x, y] = middle(id), grip = key(`grip|${id}`);
+      $("said").textContent = "";
+      grip.focus();
+      strike(" ");
+      const held = !!state.moving;
+      move(grip, "pointerdown", x, y);
+      move(grip, "pointermove", x, y + 60);
+      const dragged = !!document.querySelector(".lifted");
+      move(grip, "pointerup", x, y + 60);
+      key(`menu|${id}`).click();
+      return [held, dragged, !!document.querySelector("[role=menu]"), grip.getAttribute("aria-disabled"), text("said")];
+    };
+    const doubt = tryAll("p5"), no = "The order cannot be changed while you search or filter.";
+    choose("filter|", "g1");
+    const filtered = tryAll("p1"), said = text("list").includes(no);
+    press("unfilter|");
+    const back = [listed(), key("grip|p1").getAttribute("aria-disabled")];
+    press("toggle|recent");
+    const storing = tryAll("p1");
+    await accept();
+    return same(doubt, [false, false, false, "true", "Ash is to be confirmed. Move it to a group first, then it can have a place."]) || same([filtered, said], [[false, false, false, "true", no], true]) ||
+      same(back, [["p1", "p2", "p5"], null]) || same(storing.slice(0, 4), [false, false, false, "true"]);
+  });
+
+  await check("a click beside an open menu still finds its button", async () => {
+    await fresh(five());
+    press("menu|p1");
+    const box = key("pick|p2");
+    move(box, "pointerdown", 0, 0);
+    return same([document.querySelector("[role=menu]"), box.isConnected], [null, true]);
+  });
+
   const noChange = { more: 0, less: 0, shared: 0, notes_more: 0, notes_less: 0 };
   const counted = (before, after, v1 = {}) => ({ before: { projects: before }, after: { projects: after }, changes: { all: noChange, v1: { ...noChange, ...v1 } } });
 

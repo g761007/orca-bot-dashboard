@@ -175,7 +175,7 @@ def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH, now_live=Non
                 if seen.project_error:  # nothing rather than wrong lanes
                     return 200, {"project_error": seen.project_error.data(), "closed": closed, "bot": bot}
                 data, now = seen.data, sync.now_ms()
-                answer = dict(wall.build_wall(data, now, seen.project_map, closed, bot, seen.view["recent"]),
+                answer = dict(wall.build_wall(data, now, seen.project_map, closed, bot, seen.view["recent"], seen.place),
                               week=metrics.week_charts(data, now, bot),
                               today=metrics.today_hours(data, now, now_live.items_good_at, bot))
                 live.add_to_wall(answer, data, now_live, seen.project_map, seen.chosen)

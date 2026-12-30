@@ -66,9 +66,29 @@ input[type=checkbox]{flex:none;width:17px;height:17px;margin:0 2px;accent-color:
 span.sight,.sight.hiding{color:var(--dim)}
 span.sight{font-size:var(--control)}
 
-.merged{flex:1 0 100%;margin:0;padding:0 0 0 33px;list-style:none}
+.merged{flex:1 0 100%;margin:0;padding:0 50px 0 73px;list-style:none}
 .merged li{display:flex;align-items:center;gap:var(--s4);color:var(--dim)}
 .merged .name{flex:1;overflow-wrap:anywhere}
+
+/* ---- moving a row ---- */
+.projects{position:relative}
+.projects>li{position:relative}
+.grip{display:grid;place-items:center;flex:none;width:28px;min-height:38px;padding:0;border:0;border-radius:var(--s1);background:none;color:var(--dim);cursor:grab;touch-action:none;user-select:none;-webkit-touch-callout:none}
+.grip:hover{color:var(--accent)}
+.grip svg{width:10px;height:16px;fill:none;stroke:currentColor;stroke-width:3;stroke-linecap:round;pointer-events:none}
+.grip[aria-disabled=true]{cursor:default}
+.lands{color:var(--accent);font-size:var(--control)}
+.lands:empty{display:none}
+.projects>.lifted{z-index:2;margin-inline:-9px;padding-inline:7px;border:2px solid var(--accent);border-radius:var(--radius);background:var(--sheet);box-shadow:var(--shadow)}
+.projects>.lifted .grip{cursor:grabbing}
+.line-above::before,.line-below::before{content:"";position:absolute;inset:-2px 0 auto;height:3px;border-radius:var(--pill);background:var(--accent)}
+.line-below::before{inset:auto 0 -2px}
+.rowmenu{position:relative;flex:none}
+.dots{min-width:38px;color:var(--dim)}
+.menu{position:absolute;right:0;top:100%;z-index:3;display:grid;min-width:180px;padding:var(--s1);border:var(--border);border-radius:var(--radius);background:var(--sheet);box-shadow:var(--shadow)}
+.menu button{min-height:38px;padding:var(--s2) var(--s4);border:0;border-radius:var(--s2);background:none;color:var(--ink);font:var(--base)/1.55 var(--font);text-align:left;white-space:nowrap;cursor:pointer}
+.menu button:hover{background:var(--subtle)}
+.field input[type=number]{width:120px}
 
 /* ---- dialog ---- */
 #ask{width:min(580px,92vw)}
@@ -97,7 +117,10 @@ span.sight{font-size:var(--control)}
   .flat{min-width:44px}
   .row .push{margin-left:0}
   .projects label.name{flex:1 0 60%}
-  .rowend{flex:1 0 100%;justify-content:space-between}
+  .rowend{order:1;flex:1 0 100%;justify-content:space-between}
+  .merged{order:2;padding:0 0 0 87px}
+  .grip{width:44px;min-height:44px;margin-left:-8px}
+  .menu button{min-height:44px}
   .rowend .pick select{max-width:55vw}
   .dtop,.dfoot{padding-inline:var(--s4)}
   .dbody,#askproblem{padding-inline:var(--s4)}

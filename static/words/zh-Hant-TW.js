@@ -375,7 +375,7 @@
     "settings.recent": "專案看板也列出最近完成的項目",
     "settings.recent_hint": "沒有進行中的項目時，仍能看到近期成果。",
     "settings.waiting": "{n} 個新專案待分群",
-    "settings.for_all_views": "分群與合併適用所有檢視。",
+    "settings.for_all_views": "排序、分群與合併適用所有檢視。",
     "settings.search": "搜尋專案",
     "settings.filter": "依群組篩選",
     "settings.all_groups": "所有群組",
@@ -437,6 +437,22 @@
     "settings.items_less": "「{view}」會少 {n} 件項目。",
     "settings.notes_more": "「{view}」會多出 {n} 則原先沒有顯示的留言或狀態備註。",
     "settings.notes_less": "「{view}」會少 {n} 則留言或狀態備註。",
-    "settings.no_view_changes": "各檢視顯示的項目不變。"
+    "settings.no_view_changes": "各檢視顯示的項目不變。",
+    "settings.order": "拖曳把手調整專案看板順序。未結專案優先，各區依此排序。",
+    "settings.order_filtered": "搜尋或篩選時不能調整順序。",
+    "settings.unfilter": "清除篩選",
+    "settings.order_unsure": "{project} 待確認，先移至群組才能調整順序。",
+    "settings.grip": "移動 {project}",
+    "settings.more_for": "{project} 的更多操作",
+    "settings.up": "上移",
+    "settings.down": "下移",
+    "settings.move_to": "移到第 N 位…",
+    "settings.move_yes": "移動",
+    "settings.which_place": "第幾位（1 到 {n}）",
+    "settings.lands": "移到第 {n} 位",
+    "settings.lands_back": "放開會回到原位",
+    "settings.at": "{project}，第 {n} 位，共 {of} 個專案",
+    "settings.picked_up": "已拿起 {project}，第 {n} 位，共 {of} 個專案。用上下鍵移動，Enter 放下，Esc 取消。",
+    "settings.back_at": "已取消。{project}，第 {n} 位，共 {of} 個專案"
   }
 };

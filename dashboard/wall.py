@@ -51,8 +51,9 @@ def _lane_cells(cols):
     return cells
 
 
-def build_wall(data, now_ms, project_map, closed="7", bot=None, recent=False):
-    """recent: a project without open items has a lane, too, when something was closed in the range."""
+def build_wall(data, now_ms, project_map, closed="7", bot=None, recent=False, place=None):
+    """recent: a project without open items has a lane, too, when something was closed in the range.
+    place(name): what to sort by instead, see visible.ShownProjects.place; those with open items stay first."""
     totals = dict.fromkeys(COLUMNS, 0)  # each item once, also when it is in two projects
     unknown_open = 0
     by_project = {}
@@ -105,6 +106,9 @@ def build_wall(data, now_ms, project_map, closed="7", bot=None, recent=False):
                               -l["overdue"], -l["open"], l["name"]))
     for projects in (finished, idle):
         projects.sort(key=lambda p: (p["name"] == UNCATEGORIZED, -(p["last_closed_at"] or 0), p["name"]))
+    if place:
+        for projects in (lanes, finished, idle):
+            projects.sort(key=lambda p: (p["name"] == UNCATEGORIZED, place(p["name"])))
     lanes += [{"name": p["name"], "open": 0, "overdue": 0, "cells": _lane_cells(by_project[p["name"]]["columns"])}
               for p in finished]
     return {"now": now_ms, "closed": closed, "bot": bot or "", "totals": totals,
