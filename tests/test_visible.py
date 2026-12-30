@@ -182,6 +182,28 @@ class HiddenTest(Site):
     def test_every_address_is_asked(self):
         self.assertEqual(set(self.handler.GET) | set(self.handler.POST) | set(self.handler.PUT), set(ASKED) | OWN)
 
+    def test_every_address_in_the_program_is_in_a_table(self):
+        """Also one that an "if" answers, beside the tables."""
+        with open(server.__file__, encoding="utf-8") as f:
+            self.assertEqual(set(re.findall(r"""["'](/api/[^"']+)["']""", f.read())), set(ASKED) | OWN)
+
+    def test_nobody_else_reads_the_database(self):
+        """What reads it past visible.Seen can send what is hidden. Look at a new place with care before it is added here."""
+        found = {}
+        folder = os.path.dirname(server.__file__)
+        for name in sorted(os.listdir(folder)):
+            if name.endswith(".py"):
+                with open(os.path.join(folder, name), encoding="utf-8") as f:
+                    calls, at = re.compile(r"\b(?:def|class) (\w+)|(\bconnect_readonly\b|\b(?:store|sqlite3)\.connect\b)"), None
+                    for line in f:
+                        for m in calls.finditer(line):
+                            at = m.group(1) or at
+                            if m.group(2):
+                                found.setdefault(name, []).append(at)
+        self.assertEqual(found, {
+            "live.py": ["_read_questions"], "settings.py": ["_mark"], "store.py": ["connect", "connect_readonly"],
+            "server.py": ["_answer", "_settings_data", "change", "_closed", "serve"], "sync.py": ["run_sync", "run_recent"]})
+
     def test_only_the_settings_page_asks_for_the_settings(self):
         for name in os.listdir(server.STATIC_DIR):
             if name.endswith((".js", ".html")) and not name.startswith("settings"):
