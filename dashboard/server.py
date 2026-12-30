@@ -320,7 +320,8 @@ def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH, now_live=Non
                 return self.GET[url.path](self, url.query)
             if url.path.startswith("/api/item/"):
                 return self._item(url.query, url.path[len("/api/item/"):])
-            name = "index.html" if url.path in ("/", "/index.html", "/board", "/project") else url.path.lstrip("/")
+            name = "index.html" if url.path in ("/", "/index.html", "/board", "/project") else \
+                "settings.html" if url.path == "/settings" else url.path.lstrip("/")
             if name.startswith("static/"):
                 name = name[len("static/"):]
             path = os.path.realpath(os.path.join(STATIC_DIR, name))

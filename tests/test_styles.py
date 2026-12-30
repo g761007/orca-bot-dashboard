@@ -14,7 +14,7 @@ def read(name):
 
 class TokenTest(unittest.TestCase):
     def test_no_colour_outside_the_token_file(self):
-        found = COLOUR_RE.findall(read("style.css"))
+        found = COLOUR_RE.findall(read("style.css") + read("settings.css"))
         for name in sorted(os.listdir(STATIC)):
             if name.endswith((".js", ".html")):
                 found += ["%s: %s" % (name, m) for m in re.findall(

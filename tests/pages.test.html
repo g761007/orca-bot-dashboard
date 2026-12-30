@@ -121,6 +121,8 @@ function everything(r) {
   else if (r.url.includes("/api/status")) r.ok({ syncing: false });
   else r.ok({}, 202);
 }
+// The event of a dialog comes late on a busy computer.
+const closed = (d) => (d.open ? new Promise((done) => { d.addEventListener("close", done, { once: true }); d.close(); }) : null);
 async function check(name, fn) {
   let bad;
   failures.length = 0;
@@ -249,15 +251,15 @@ async function start(tab, project = "") {
     openItem(1); await wait(); openItem(2); await wait();
     const [one, two] = [open_("/api/item/1")[0], open_("/api/item/2")[0]];
     two.ok(content("text of item 2")); await wait(); one.fail(); await wait();
-    const got = text("itembody"); dialog.close(); await wait();
+    const got = text("itembody"); await closed(dialog); await wait();
     return /text of item 2/.test(got) && !/無法載入/.test(got) ? "" : got;
   });
   await check("item window: closed and opened again, the first answer does not count", async () => {
     await start("overview");
-    openItem(1); await wait(); dialog.close(); await wait(); openItem(1); await wait();
+    openItem(1); await wait(); await closed(dialog); await wait(); openItem(1); await wait();
     const [first, second] = open_("/api/item/1");
     second.ok(content("new text")); await wait(); first.fail(); await wait();
-    const got = text("itembody"); dialog.close(); await wait();
+    const got = text("itembody"); await closed(dialog); await wait();
     return /new text/.test(got) ? "" : got;
   });
 
@@ -294,7 +296,7 @@ async function start(tab, project = "") {
   const canvas = document.createElement("canvas"); canvas.width = canvas.height = 4;
   const picture = await new Promise((done) => canvas.toBlob(done, "image/png"));
   const shown = () => [document.querySelector("#itemface img") ? "picture" : "drawn", document.getElementById("itemmeta").textContent.split(" ")[0]];
-  const until = async (test) => { for (let i = 0; i < 200 && !test(); i++) await wait(); };
+  const until = async (test) => { for (const end = performance.now() + 10000; !test() && performance.now() < end;) await wait(); }; // a busy computer takes its time
   const team = [item(1, "Acorn"), { ...item(2, "Acorn"), bot: "Atlas" }];
   async function openBefore(number, answer) { // as with an address that ends in #item-1
     await start("overview");
@@ -306,18 +308,18 @@ async function start(tab, project = "") {
   }
   const arrives = async (r) => { r.ok(picture); await until(() => facePictures.size); await wait(); };
   await check("item window: the own picture replaces the drawn face when it arrives", async () => {
-    const got = await openBefore(1, arrives); dialog.close(); await wait();
+    const got = await openBefore(1, arrives); await closed(dialog); await wait();
     return same(got, [["drawn", "Nova"], ["picture", "Nova"]]);
   });
   await check("item window: a broken or missing picture leaves the drawn face", async () => {
     const got = [];
     for (const answer of [(r) => r.ok(new Blob(["no picture"], { type: "image/png" })), (r) => r.ok({}, 404), (r) => r.fail()]) {
-      got.push((await openBefore(1, async (r) => { answer(r); for (let i = 0; i < 20; i++) await wait(); }))[1][0]); dialog.close(); await wait();
+      got.push((await openBefore(1, async (r) => { answer(r); for (let i = 0; i < 20; i++) await wait(); }))[1][0]); await closed(dialog); await wait();
     }
     return same(got, ["drawn", "drawn", "drawn"]);
   });
   await check("item window: the picture of one bot never shows in the window of another", async () => {
-    const got = await openBefore(1, async (r) => { openItem(2); await wait(); await arrives(r); }); dialog.close(); await wait();
+    const got = await openBefore(1, async (r) => { openItem(2); await wait(); await arrives(r); }); await closed(dialog); await wait();
     return same(got, [["drawn", "Nova"], ["drawn", "Atlas"]]);
   });
 
@@ -427,7 +429,7 @@ async function start(tab, project = "") {
       openItem(1); await wait(); answer(open_("/api/item/1").at(-1)); await wait();
       requests.length = 0;
       choose("en"); got.push([dialog.open, text("itembody").replace(/\s+/g, " "), requests.length]);
-      choose("zh-Hant-TW"); dialog.close(); await wait();
+      choose("zh-Hant-TW"); await closed(dialog); await wait();
     }
     return same(got.map((g) => [g[0], g[2]]), Array(3).fill([true, 0])) || (/^Descriptionthe text/.test(got[0][1]) ? "" : got[0][1]) || same([got[1][1], got[2][1]], ["Loading…", "The content of this item could not be loaded."]);
   });
@@ -776,7 +778,7 @@ async function start(tab, project = "") {
     open_("/api/item/1")[0].ok({ ...content(description), events: comments.map((images, i) => event("commented", { id: `e${i + 1}`, text: `Text ${i + 1}`, images, images_unread: 0 })) });
     await drawn();
   }
-  const leaveItem = async () => { answerAtOnce = null; dialog.close(); await wait(); await soon(20); stage.hidden = true; };
+  const leaveItem = async () => { answerAtOnce = null; await closed(dialog); await wait(); await soon(20); stage.hidden = true; };
   await check("pictures: four are shown, the others only after +N, and the focus goes on to the first new one", async () => {
     await withPictures([[image(1)], [1, 2, 3, 4].map((n) => image(n)), Array.from({ length: 10 }, (_, n) => image(n))]);
     const rows = () => [...document.querySelectorAll("#itembody .pictures")].map((row) => [row.querySelectorAll(".thumb:not(.rest)").length, row.querySelector(".rest")?.textContent ?? null]);
@@ -814,7 +816,7 @@ async function start(tab, project = "") {
     const got = [look(), document.querySelectorAll(".nopicture").length], [first, second] = thumbs();
     first.focus(); first.click(); await drawn(); got.push(look()[0], viewer.open, askedFor().length); // still down
     down = false; first.click(); await drawn(); got.push(look()[0], viewer.open, document.activeElement === first, look()[1][0]);
-    second.click(); second.click(); await drawn(); got.push(look()[1].slice(0, 2), viewer.open, large().text); viewer.close(); await wait(); // the second click is one on the small picture again
+    second.click(); second.click(); await drawn(); got.push(look()[1].slice(0, 2), viewer.open, large().text); await closed(viewer); await wait(); // the second click is one on the small picture again
     first.click(); await wait(); got.push(large().text); await leaveItem();
     const later = "現在讀不到，按一下再試", label = (n) => `放大圖片（第 ${n} 張，共 2 張）：shot-${n - 1}.png`;
     return same(got, [[[later, 0, `${later} · shot-0.png`], [later, 0, `${later} · shot-1.png`]], 0, [later, 0, `${later} · shot-0.png`], false, 3,
@@ -837,7 +839,7 @@ async function start(tab, project = "") {
     thumbs()[0].focus(); thumbs()[0].click(); await wait(); await soon(20);
     for (const r of waiting) r.ok({ error: { code: "not_found" } }, 404);
     await until(() => document.querySelectorAll("#itembody .nopicture").length === 2);
-    const got = [document.activeElement.id]; viewer.close(); await wait(); await soon(20);
+    const got = [document.activeElement.id]; await closed(viewer); await wait(); await soon(20);
     got.push(document.activeElement === document.querySelector("#itembody .nopicture"), dialog.open); await leaveItem();
     return same(got, ["pictureclose", true, true]);
   });
@@ -850,7 +852,7 @@ async function start(tab, project = "") {
   await check("pictures: the number of those that were not synced yet", async () => {
     await start("overview"); openItem(1); await wait();
     open_("/api/item/1")[0].ok({ ...content(""), events: [event("commented", { id: "e1", text: "Text", images: [], images_unread: 3 }), event("commented", { text: "of an older service" })] }); await wait();
-    const got = [...document.querySelectorAll(".comments>li")].map((li) => [...li.children].slice(1).map((c) => c.textContent)); dialog.close(); await wait();
+    const got = [...document.querySelectorAll(".comments>li")].map((li) => [...li.children].slice(1).map((c) => c.textContent)); await closed(dialog); await wait();
     return same(got, [["Text", "附圖 3 張，尚未同步"], ["of an older service"]]);
   });
   await check("large picture: names, numbers, arrows in a circle, and the way back to the small one", async () => {
@@ -859,7 +861,7 @@ async function start(tab, project = "") {
     const got = [large().text, large().src === small.querySelector("img").src, document.activeElement.id];
     await key("ArrowRight"); got.push(large().text); await key("ArrowRight"); got.push(large().text, large().src, large().stage);
     byId("pictureback").click(); await wait(); got.push(large().text);
-    viewer.close(); await wait(); await soon(20);
+    await closed(viewer); await wait(); await soon(20);
     got.push(dialog.open, document.activeElement === small, askedFor().length); await leaveItem();
     return same(got, ["shot-2.png第 3 張，共 3 張", true, "pictureclose", "shot-0.png第 1 張，共 3 張", "shot-1.png第 2 張，共 3 張", null, "圖片已不在這台電腦shot-1.png", "shot-0.png第 1 張，共 3 張", true, true, 2]);
   });
@@ -876,7 +878,7 @@ async function start(tab, project = "") {
     byId("pictureplay").click(); await until(() => large().src !== still); got.push(askedFor().at(-1), large().play);
     byId("pictureplay").click(); await wait(); got.push(large().src === still, large().play);
     byId("pictureplay").click(); await wait(); await key("ArrowRight"); got.push(large().play); await key("ArrowLeft"); got.push(large().src === still, large().play);
-    byId("pictureplay").click(); await wait(); viewer.close(); await wait(); await soon(20); got.push(viewer.querySelectorAll("img").length, thumbs()[0].querySelector("img").src === still);
+    byId("pictureplay").click(); await wait(); await closed(viewer); await wait(); await soon(20); got.push(viewer.querySelectorAll("img").length, thumbs()[0].querySelector("img").src === still);
     thumbs()[0].click(); await wait(); await soon(20); got.push(large().src === still, large().play); await leaveItem();
     return same(got, ["GIF", ["e1 0 ", "e1 1 "], 2, "播放", "e1 0 1", "停止", true, "播放", null, true, "播放", 0, true, true, "播放"]);
   });
@@ -890,7 +892,7 @@ async function start(tab, project = "") {
     await withPictures([[image(0)]]); answerAtOnce = null; dialog.close(); openItem(1); await wait(); await idle(30);
     answerAtOnce = (r) => { if (r.url.includes("/api/picture")) r.ok(picture); };
     const stopped = picturesWanted.signal; open_("/api/item/1")[0].ok({ ...content(""), events: [event("commented", { id: "e1", text: "x", images: [image(0)], images_unread: 0 })] });
-    dialog.dispatchEvent(new Event("close")); await drawn();
+    dialog.dispatchEvent(new Event("close")); await drawn(); await until(() => document.querySelector(".thumb img"));
     const got = [stopped.aborted, document.querySelectorAll(".thumb img").length]; await leaveItem();
     return same(got, [false, 1]);
   });
@@ -954,7 +956,7 @@ async function start(tab, project = "") {
       await wait(); await wait();
       return { before, left, late, after: document.body.innerHTML + document.title, loaded: loadedAgain, kept: JSON.stringify([state.view, state.wall, state.board]) };
     } finally {
-      history.replaceState = real; leaving = false; document.body.replaceChildren(...kept); if (viewer.open) viewer.close(); if (dialog.open) dialog.close();
+      history.replaceState = real; leaving = false; document.body.replaceChildren(...kept); for (const d of [viewer, dialog]) await closed(d);
       await wait(); await start("overview");
     }
   }

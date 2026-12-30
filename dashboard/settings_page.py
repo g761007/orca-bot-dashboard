@@ -2,7 +2,7 @@
 import functools
 import hashlib
 
-from . import projects, settings, store, visible
+from . import metrics, projects, settings, store, visible
 from .privacy import MASKED
 from .projects import UNCATEGORIZED
 from .settings import SettingsError
@@ -26,7 +26,9 @@ class Page:
             self._map, self.ini_error = projects.ProjectMap({}), e
         records = {p["id"]: p for p in state.doc["projects"]}
         self.rows = {p["id"]: dict(p, now=False, unsure=False) for p in state.doc["projects"]}  # {id: record}
-        self.items = [] if self.ini_error else store.load_all(conn)["items"]
+        data = store.load_all(conn)
+        self._synced = metrics.last_ok_sync(data)
+        self.items = [] if self.ini_error else data["items"]
         self._links = {} if self.ini_error else store.load_links(conn)
         self._load_content = functools.lru_cache(maxsize=None)(lambda number: store.load_item_content(conn, number))
         listed = []
@@ -54,6 +56,7 @@ class Page:
             "base": self.state.stamp, "problem": self.state.problem and self.state.problem.data(),
             "project_error": self.ini_error and self.ini_error.data(),
             "left_out": self.count(self.state.doc)["left_out"],
+            "synced_at": self._synced and self._synced["finished_at"], "zone": metrics.local_zone(),
             "settings": dict(doc, projects=[{k: r[k] for k in ("id", "name", "group", "into", "now", "unsure")}
                                             for r in self.rows.values()]),
         }

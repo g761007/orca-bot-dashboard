@@ -42,7 +42,7 @@ ASKED = {
 }
 # These two name what is hidden. Only the settings page may ask for them, see SettingsPageOnlyTest.
 OWN = {"/api/settings", "/api/closed"}
-PAGES = ("/", "/index.html", "/board", "/project", "/wall", "/wall/", "/board/")
+PAGES = ("/", "/index.html", "/board", "/project", "/wall", "/wall/", "/board/", "/settings")
 
 
 def project(ident, name, *names, group=None, into=None):

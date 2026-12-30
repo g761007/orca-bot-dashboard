@@ -1,0 +1,369 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>settings page tests</title>
+<link rel="icon" href="data:,">
+<style>#stage button, #stage select { min-height: 10px } .projects li { height: 40px }</style>
+</head>
+<body>
+<!-- Dependency-free tests for the settings page. The real script runs against an invented server whose
+     answers come when a test says so. Open this file in a browser (file:// is fine); the result is shown
+     on the page and in document.title. -->
+<pre id="out"></pre>
+<div id="stage">
+  <small id="syncline"></small><button id="language"></button><div id="languages" hidden></div><button id="theme"></button>
+  <h1 id="pagetitle" tabindex="-1"></h1><span id="saved"></span><div id="banner"></div>
+  <section id="switch"></section><section id="view"></section><section id="projects"></section><p id="said"></p>
+  <dialog id="ask"></dialog>
+</div>
+<script>
+"use strict";
+const requests = [], posted = [];
+window.fetch = (url, options = {}) => new Promise((resolve, reject) => {
+  requests.push({
+    url: String(url), method: options.method ?? "GET", sent: options.body && JSON.parse(options.body), done: false,
+    ok(body, status = 200) { this.done = true; resolve(new Response(JSON.stringify(body), { status })); },
+    fail() { this.done = true; reject(new TypeError("no connection")); },
+  });
+});
+window.BroadcastChannel = class { constructor(name) { this.name = name; window.channel = this; } postMessage(m) { posted.push(m); } };
+Object.defineProperty(window, "localStorage", { value: { getItem: () => null, setItem() {}, removeItem() {} } });
+Object.defineProperty(navigator, "languages", { value: ["en"] });
+const failures = [];
+window.addEventListener("unhandledrejection", (e) => { failures.push(`unhandled: ${e.reason}`); e.preventDefault(); });
+window.addEventListener("error", (e) => failures.push(`error: ${e.message}`));
+</script>
+<script src="../static/words/zh-Hant-TW.js"></script>
+<script src="../static/words/en.js"></script>
+<script src="../static/words/ja.js"></script>
+<script src="../static/language.js"></script>
+<script src="../static/theme.js"></script>
+<script src="../static/settings.js"></script>
+<script>
+"use strict";
+const project = (id, name, group = null, more = {}) => ({ id, name, group, into: null, now: true, unsure: false, ...more });
+const aView = (more = {}) => ({ id: "v1", name: "Work", groups: ["g1"], hidden: ["p2"], pictures: false, recent: true, closed: "30", ...more });
+const settings = (more = {}) => ({
+  active: "v1", all: { pictures: true, recent: false, closed: "7" }, views: [aView()],
+  groups: [{ id: "g1", name: "Garden" }, { id: "g2", name: "Home" }],
+  projects: [project("p1", "Fern", "g1"), project("p2", "Moss", "g1"), project("p3", "Oak", "g2"), project("p4", "Pine"), project("p9", "Gone", "g1", { now: false })],
+  order: [], ...more,
+});
+let base = 0;
+const answer = (doc = settings(), more = {}) => ({ base: `b${++base}`, problem: null, project_error: null, left_out: { all: 0, v1: 3 }, synced_at: 0, zone: "UTC", settings: doc, ...more });
+
+const results = [];
+const wait = () => new Promise((done) => { const c = new MessageChannel(); let n = 0; c.port1.onmessage = () => (++n < 20 ? c.port2.postMessage(0) : done()); c.port2.postMessage(0); });
+const same = (got, want) => (JSON.stringify(got) === JSON.stringify(want) ? "" : `${JSON.stringify(got)}, not ${JSON.stringify(want)}`);
+const next = () => requests.find((r) => !r.done);
+const key = (fk) => [...document.querySelectorAll("[data-fk]")].find((el) => el.dataset.fk === fk);
+const press = (fk) => { const el = key(fk); if (!el) throw new Error(`no ${fk}`); el.focus(); el.click(); };
+const choose = (fk, value) => { const el = key(fk); el.focus(); el.value = value; el.dispatchEvent(new Event("change", { bubbles: true })); };
+const text = (id) => $(id).textContent.replace(/\s+/g, " ").trim();
+const listed = () => [...document.querySelectorAll("#list [data-project]")].map((li) => li.dataset.project);
+const checked = () => document.querySelector("[role=radio][aria-checked=true]").dataset.id;
+// What the server would send back for what was sent.
+function stored(sent) {
+  const known = Object.fromEntries(state.doc.projects.map((p) => [p.id, p]));
+  return { ...sent.settings, projects: sent.settings.projects.map((p) => ({ ...known[p.id], ...p })) };
+}
+async function accept() { const r = next(); r.ok(answer(stored(r.sent))); await wait(); return r.sent; }
+// A page that was just opened, with these settings, and both sections open unless closed is set.
+async function fresh(doc, more, { closed = false } = {}) {
+  closeDialog();
+  await wait();
+  for (const r of requests) r.done = true;
+  requests.length = posted.length = 0;
+  Object.assign(state, { doc: null, view: null, busy: false, saved: true, failed: null, query: "", filter: "", open: { view: !closed, projects: !closed } });
+  state.picked.clear();
+  load();
+  next().ok(answer(doc, more));
+  await wait();
+}
+async function check(name, fn) {
+  let bad;
+  failures.length = 0;
+  try { bad = await fn(); } catch (e) { bad = `THROW ${e.stack || e}`; }
+  await wait();
+  results.push({ name, bad: [bad, ...failures].filter(Boolean).join("; ") });
+}
+
+(async () => {
+  await check("a closed section holds no name and no number", async () => {
+    await fresh(undefined, undefined, { closed: true });
+    return same([text("view"), text("projects")], ["Contents of the viewsShow", "Manage projectsShow"]) || (/Fern|Garden|new project/.test($("stage").innerHTML) ? "a name" : "");
+  });
+
+  await check("the arrows move the focus and switch nothing", async () => {
+    await fresh();
+    key("switch|v1").focus();
+    const seen = [];
+    for (const k of ["ArrowRight", "ArrowDown", "ArrowLeft", "Home", "End"]) {
+      document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+      seen.push(document.activeElement.dataset.id);
+    }
+    const tab = [...document.querySelectorAll("[role=radio]")].filter((el) => el.tabIndex === 0).length;
+    return same([seen, checked(), next() ?? null, tab], [["all", "v1", "all", "all", "v1"], "v1", null, 1]) ||
+      same([$("switch").querySelector("[role=toolbar] [role=radiogroup]") !== null, document.activeElement.getAttribute("role")], [true, "radio"]);
+  });
+
+  await check("a switch is shown when it is stored, closes everything and tells the other pages nothing but that", async () => {
+    await fresh();
+    press("switch|all");
+    const during = [checked(), text("saved"), key("switch|all").getAttribute("aria-disabled")];
+    key("switch|v1").click(); // is ignored
+    const sent = await accept();
+    return same(during, ["v1", "Saving…", "true"]) || same([checked(), text("saved"), state.open, posted, requests.length], ["all", "✓ Saved", { view: false, projects: false }, ["changed"], 2]) ||
+      same([sent.settings.active, document.activeElement.dataset.fk], ["all", "switch|all"]);
+  });
+
+  await check("a switch that fails stays where the server is, can be tried again or given up", async () => {
+    await fresh();
+    press("switch|all");
+    next().ok({ error: { code: "settings_not_written", reason: "No space" } }, 500);
+    await wait();
+    const after = [checked(), text("saved"), posted.length, /as before.*No space/.test(text("banner"))];
+    press("again|");
+    await accept();
+    const again = [checked(), text("banner")];
+    press("switch|v1");
+    next().ok({ error: { code: "settings_not_written", reason: "x" } }, 500);
+    await wait();
+    press("discard|");
+    return same(after, ["v1", "", 1, true]) || same(again, ["all", ""]) || same([checked(), text("banner"), text("saved"), next() ?? null], ["all", "", "✓ Saved", null]);
+  });
+
+  await check("without an answer it looks what the server has", async () => {
+    await fresh();
+    press("switch|all");
+    let sent = next().sent;
+    next().fail();
+    await wait();
+    next().ok(answer(stored(sent))); // it was stored after all
+    await wait();
+    const came = [checked(), text("banner"), posted.length];
+    press("switch|v1");
+    next().fail();
+    await wait();
+    next().fail();
+    await wait();
+    return same(came, ["all", "", 1]) || same([checked(), posted.length, /does not answer/.test(text("banner")), !!key("again|")], ["all", 2, true, true]);
+  });
+
+  await check("settings that changed meanwhile are read again and never overwritten", async () => {
+    await fresh();
+    press("switch|all");
+    next().ok({ error: { code: "settings_changed" } }, 409);
+    await wait();
+    const read = next();
+    read.ok(answer(settings({ views: [aView({ name: "Other" })] })));
+    await wait();
+    return same([read.method, checked(), text("switch"), key("again|") ?? null, requests.filter((r) => r.method === "PUT").length], ["GET", "v1", "Switch viewAll✓ Other", null, 1]) ||
+      (/make the change again/.test(text("banner")) ? "" : text("banner"));
+  });
+
+  await check("every project goes back, also one that is not listed", async () => {
+    await fresh();
+    const seen = listed();
+    press("toggle|pictures");
+    const sent = await accept();
+    return same(seen, ["p1", "p2", "p3", "p4"]) || same(sent.settings.projects.map((p) => p.id), ["p1", "p2", "p3", "p4", "p9"]) ||
+      same([Object.keys(sent).sort(), Object.keys(sent.settings.projects[0]), sent.settings.views[0].pictures, sent.settings.all.pictures], [["base", "settings"], ["id", "group", "into"], true, true]);
+  });
+
+  await check("a new view shows nothing, hides pictures and is not used at once", async () => {
+    await fresh();
+    press("addview|");
+    const input = () => $("ask").querySelector("input"), submit = () => $("ask").querySelector("form").requestSubmit();
+    const wrong = [];
+    for (const name of ["", " \u200b ", "work", "ALL", "x".repeat(41)]) {
+      input().value = name;
+      submit();
+      await wait();
+      wrong.push($("askproblem").textContent);
+    }
+    input().value = "  To\u00a0\u200bshow\t\u202e it ";
+    submit();
+    const { settings: s } = await accept(), v = s.views[1];
+    return same(wrong, ["Enter a name.", "Enter a name.", "This name is taken.", "This name is taken.", "A name has at most 40 characters."]) ||
+      same({ ...v, id: /^[a-z0-9]{1,24}$/.test(v.id) }, { id: true, name: "To show it", groups: [], hidden: [], pictures: false, recent: true, closed: "30" }) ||
+      same([s.active, checked(), $("ask").open, state.view === v.id, /not in use/.test(text("view")), document.activeElement.dataset.fk], ["v1", "v1", false, true, true, "addview|"]);
+  });
+
+  await check("a name that is not stored stays in the dialog", async () => {
+    await fresh();
+    press("addgroup|");
+    $("ask").querySelector("input").value = "Sea";
+    $("ask").querySelector("form").requestSubmit();
+    next().ok({ error: { code: "settings_not_written", reason: "x" } }, 500);
+    await wait();
+    const stays = [$("ask").open, $("ask").querySelector("input").value, text("banner"), /Not saved/.test($("askproblem").textContent)];
+    closeDialog();
+    await wait();
+    return same(stays, [true, "Sea", "", true]) || same([text("banner"), text("saved"), document.activeElement.dataset.fk], ["", "✓ Saved", "addgroup|"]);
+  });
+
+  await check("a move says first what a view would show, and nothing moves without a yes", async () => {
+    await fresh();
+    choose("move|p3", "g1");
+    const asked = [$("ask").open, text("ask").includes("“Work” will also show: Oak"), next() ?? null, key("move|p3").value];
+    closeDialog();
+    await wait();
+    const no = [next() ?? null, key("move|p3").value, document.activeElement.dataset.fk];
+    choose("move|p1", "g2");
+    const less = text("ask").includes("“Work” will no longer show: Fern");
+    press("done");
+    const sent = await accept();
+    return same(asked, [true, true, null, "g2"]) || same(no, [null, "g2", "move|p3"]) || same([less, sent.settings.projects[0].group, $("ask").open], [true, "g2", false]);
+  });
+
+  await check("a move that changes no view is not asked about", async () => {
+    await fresh();
+    choose("move|p2", "none"); // hidden by itself anyway
+    const { settings: s } = await accept();
+    return same([$("ask").open, s.projects[1].group], [false, null]);
+  });
+
+  await check("several at once, found by search and filter", async () => {
+    await fresh();
+    press("pick|p1");
+    const search = key("search");
+    search.focus();
+    search.value = " MO";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    const one = [listed(), state.picked.size, document.activeElement === key("search")];
+    search.value = "";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    press("waiting|");
+    const waiting = [listed(), key("filter|").value];
+    choose("filter|", "g1");
+    press("pickall|");
+    const two = [listed(), [...state.picked], /2 checked/.test(text("list"))];
+    choose("movepicked|", "g2");
+    press("done");
+    const sent = await accept();
+    return same(one, [["p2"], 0, true]) || same(waiting, [["p4"], "none"]) || same(two, [["p1", "p2"], ["p1", "p2"], true]) ||
+      same([sent.settings.projects.map((p) => p.group), state.picked.size], [["g2", "g2", "g2", null, "g1"], 0]);
+  });
+
+  await check("what a view shows, hides and leaves out", async () => {
+    await fresh();
+    const words = text("view"), sights = ["sight|p1", "sight|p2"].map((fk) => key(fk).textContent), oak = document.querySelector("[data-project=p3] .sight");
+    press("sight|p2");
+    const shown = await accept();
+    press("sight|p1");
+    const hidden = await accept();
+    press("group|g1");
+    const group = await accept();
+    return (/Shows 1 project.*1 project of these groups is hidden by itself.*comment that names another project.*3 comments/.test(words) ? "" : words) ||
+      same([sights, oak.tagName, oak.textContent], [["Shown", "Hidden"], "SPAN", "Hidden with its group"]) ||
+      same([shown.settings.views[0].hidden, hidden.settings.views[0].hidden, group.settings.views[0].groups, group.settings.views[0].hidden], [[], ["p1"], [], ["p1"]]);
+  });
+
+  await check("the switches of All belong to All, and All cannot be changed in any other way", async () => {
+    await fresh();
+    choose("view|", "all");
+    const words = text("view");
+    press("toggle|recent");
+    const { settings: s } = await accept();
+    return same([s.all.recent, s.views[0].recent, s.active], [true, true, "v1"]) || (/every project/.test(words) && !key("group|g1") && !key("sight|p1") ? "" : words);
+  });
+
+  await check("a view in use cannot be deleted, another one can after a question", async () => {
+    await fresh(settings({ views: [aView(), aView({ id: "v2", name: "Second" })] }));
+    press("manageviews|");
+    const buttons = [!!key("deleteview|v1"), !!key("deleteview|v2")];
+    press("deleteview|v2");
+    const before = next() ?? null;
+    press("done");
+    const { settings: s } = await accept();
+    return same([buttons, before, s.views.map((v) => v.id)], [[false, true], null, ["v1"]]);
+  });
+
+  await check("a deleted group leaves its projects without one", async () => {
+    await fresh();
+    press("managegroups|");
+    press("deletegroup|g1");
+    const words = text("ask");
+    press("done");
+    const { settings: s } = await accept();
+    return (/no longer show: Fern/.test(words) ? "" : words) || same([s.groups.map((g) => g.id), s.views[0].groups, s.projects.map((p) => p.group)], [["g2"], [], [null, null, "g2", null, null]]);
+  });
+
+  await check("a file that cannot be used is replaced only after a question", async () => {
+    await fresh(settings({ active: "all", views: [], groups: [] }), { problem: { code: "settings_syntax", line: 2 } });
+    const words = text("banner"), rest = [$("switch"), $("view"), $("projects")].map((el) => el.innerHTML).join("") + text("saved");
+    press("startover|");
+    const before = next() ?? null;
+    press("done");
+    const sent = await accept();
+    return (/line 2.*show no data/.test(words) ? "" : words) || same([rest, before, sent.start_over, text("banner"), checked()], ["", null, true, "", "all"]);
+  });
+
+  await check("settings that cannot be loaded are not taken for All", async () => {
+    await fresh();
+    state.doc = null;
+    load();
+    next().fail();
+    await wait();
+    const words = text("banner"), rest = text("switch");
+    press("reload|");
+    next().ok(answer());
+    await wait();
+    return (/cannot be read/.test(words) ? "" : words) || same([rest, text("banner"), checked()], ["", "", "v1"]);
+  });
+
+  await check("a change in another tab is read, without telling the others again", async () => {
+    await fresh();
+    channel.onmessage({ data: "changed" });
+    next().ok(answer(settings({ active: "all" })));
+    await wait();
+    return same([checked(), posted], ["all", []]);
+  });
+
+  await check("a load that a change overtakes is not drawn", async () => {
+    await fresh();
+    load();
+    const late = next();
+    press("switch|all");
+    const put = requests.at(-1);
+    put.ok(answer(stored(put.sent)));
+    await wait();
+    late.ok(answer());
+    await wait();
+    return same(checked(), "all");
+  });
+
+  await check("a name is never HTML", async () => {
+    const evil = '<img src=x onerror="failures.push(1)">\'"&';
+    await fresh(settings({ views: [aView({ name: evil })], groups: [{ id: "g1", name: evil }, { id: "g2", name: evil + 2 }], projects: [project("p1", evil, "g1"), project("p3", evil + 3, "g2")] }));
+    for (const fk of ["manageviews|", "renameview|v1", "managegroups|", "deletegroup|g1"]) {
+      press(fk);
+      if (document.querySelector("img")) return fk;
+    }
+    closeDialog();
+    await wait();
+    choose("move|p3", "g1");
+    return document.querySelector("img") ? "an element" : same($("ask").textContent.includes(evil), true);
+  });
+
+  await check("the other languages, with a section open", async () => {
+    await fresh();
+    for (const tag of ["zh-Hant-TW", "ja", "en"]) {
+      useLanguage(tag);
+      drawWords();
+      draw();
+      if (!text("view").includes("Work") || document.title !== `orca-bot-dashboard · ${t("page.settings")}`) return tag;
+    }
+  });
+
+  const bad = results.filter((r) => r.bad);
+  closeDialog();
+  $("stage").remove();
+  document.getElementById("out").textContent = results.map((r) => `${r.bad ? "FAIL" : "ok  "} ${r.name}${r.bad ? `\n     ${r.bad}` : ""}`).join("\n");
+  document.title = `${bad.length ? "FAIL" : "PASS"} ${results.length - bad.length}/${results.length}`;
+})();
+</script>
+</body>
+</html>

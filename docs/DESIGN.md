@@ -67,6 +67,9 @@ Short and natural, as a product made in that language would say it, not word for
 | Open | 未結案 | 未終了 | |
 | No project | 未分類 | 未分類 | group |
 | Unknown | 未知 | 不明 | |
+| Settings | 設定 | 設定 | page |
+| View (what the pages show) | 檢視 | 表示 | settings |
+| Group (of projects) | 群組 | グループ | settings; without one: No group, 未分類, 未分類 |
 
 - **English:** sentence case, American spelling, 24-hour times, “curly quotes”, no full stop after a label. A message of the server that is put into a sentence begins with a small letter and has no full stop.
 - **繁體中文:** the words of Taiwan, full-width punctuation, 「」 for quotes, a space between Chinese and Latin letters or numbers.
@@ -152,6 +155,15 @@ A view shows some projects and hides all others. All shows everything and is alw
 - A Chinese name counts anywhere. A name in katakana is not in a longer run of katakana.
 - A name does not count where it is only a part of a longer name that is shown: `orca` in `orca-bot-dashboard`.
 - Folders above all work can be called like a project. The beginning of a path, the site and owner of an address and the owner of a repository say nothing when more than half of all links of that kind have it, in items of at least three projects. They say nothing in a description or a comment either.
+
+**The settings page** (`/settings`) has files of its own, which the other pages do not load, and is the only one that asks for `/api/settings`.
+
+- It opens with two closed sections. What is closed is not in the page at all, so neither a tip nor a screen reader tells a name or a number. The sections close again when the view is switched and when the page is opened or comes back.
+- The check mark under “Switch view” is always the view that the server uses. A change is drawn when it is stored. When it is not, the page says so, keeps the old state and offers to try again or to discard it. After no answer at all it first asks the server what it has.
+- The arrow keys only move the focus along the views; Space or Enter switches. With the usual behaviour of a radio group, passing All would show everything for a moment. It is marked up as a radio group in a toolbar, the pattern in which arrows do not choose.
+- “Contents of the views” can change a view that is not in use. Moving projects to a group asks first when a view would show or hide others than before.
+- How many comments and notes a view leaves out stands there, in the open section, and nowhere else.
+- When the settings became others meanwhile, the page loads them and says so. It never sends an old draft on a new state.
 
 **The file** is `settings.json` beside `projects.ini`, readable only for its owner and not in Git. `projects.ini` stays yours; the page never writes it. A change is written to a new file (`settings.json.writing-…`) that then replaces the old one; what a killed program left of such files goes with the next change. The page sends back the state it started from (`base`, made of both files), and when one of them is another one by then, nothing is saved.
 
