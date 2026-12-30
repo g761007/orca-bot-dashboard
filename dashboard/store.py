@@ -351,7 +351,7 @@ def load_all(conn):
         "CASE WHEN kind='status' AND to_status='waiting' THEN text END AS note "
         "FROM events ORDER BY item_number, at, event_id"
     ):
-        events.setdefault(r["item_number"], []).append(dict(r))
+        events.setdefault(r["item_number"], []).append(dict(r, note=pictures.names_only(r["note"])))
     messages = [dict(r) for r in conn.execute("SELECT * FROM messages")]
     # The last good sync can be older than the last 50 when Orca was closed for a while.
     syncs = [dict(r) for r in conn.execute(
@@ -368,7 +368,8 @@ def is_bot(conn, name):
 def load_item_content(conn, number):
     """Stored content of one item for the detail view, or None if unknown.
 
-    The images are for pictures.py: they name files, which no page may see.
+    The images are for pictures.py: they name files, which no page may see. The texts of the events are as
+    the pages show them, which is not quite as they are stored: see pictures.names_only.
     """
     r = conn.execute(
         "SELECT number, description, done_means, links, content_synced FROM items WHERE number=?",
@@ -378,7 +379,7 @@ def load_item_content(conn, number):
         return None
     d = dict(r)
     d["links"] = json.loads(d["links"]) if d["links"] else None
-    d["events"] = [dict(e, images=pictures.stored(e["images"])) for e in conn.execute(
+    d["events"] = [dict(e, text=pictures.names_only(e["text"]), images=pictures.stored(e["images"])) for e in conn.execute(
         "SELECT event_id AS id, kind, actor_kind, at, author, from_status, to_status, text, images FROM events "
         "WHERE item_number=? ORDER BY at, event_id", (number,),
     )]

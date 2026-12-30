@@ -121,6 +121,7 @@ Pictures stand below the text of their comment:
 - **When the service or its database does not answer,** the picture is not called gone: its place says that it cannot be read right now, and a click tries again.
 - On a phone the buttons of the large view are at least 44 × 44 px.
 - The page asks with `/api/picture?item=…&comment=…&n=…` and never learns where a file is. `dashboard/pictures.py` says what is stored and which files are allowed. Whether an item can be seen is decided in one place for its texts and its pictures (`_item` in `dashboard/server.py`).
+- When the text of a comment or a status note names a file in Orca's folder by its whole path, every page shows only the name of the file. The stored text keeps the path, and other paths stay as they are.
 - Text inside a picture is not masked.
 
 ## Faces

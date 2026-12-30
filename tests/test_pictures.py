@@ -374,6 +374,31 @@ class PageTest(Case):
                 self.assertEqual(pictures.describe(file), {"name": name, "type": kind, "moving": moving})
 
 
+class PathInTextTest(Case):
+    """A text can name a file in Orca's folder by its whole path. The pages show the name only."""
+    FOLDER = "/Library/Application Support/orca/agent-session-attachments/"
+
+    def test_only_the_name_is_left(self):
+        for home in ("~", "/Users/someone", "file:///Users/someone", pictures.os.path.expanduser("~")):
+            for chat in ("chat-1/", "[id]/", "12345678-1234-4abc-8def-1234567890ab/", "", "a/b/"):
+                for name in ("a.png", "Screen Shot 2026-12-30 at 1.02.03 PM.png", "截圖 1.png", "[已遮蔽].png", "no-ending"):
+                    path = home + self.FOLDER + chat + name
+                    for around in ("%s", "See %s, it is new", "`%s`", "[x](%s)", "圖在%s。", '"%s"', "a\n- %s\n- b"):
+                        with self.subTest(path=path, around=around):
+                            self.assertEqual(pictures.names_only(around % path), around % name)
+        self.assertEqual(pictures.names_only("ls ~/Library/Application\\ Support/orca/agent-session-attachments/c/a.png"), "ls a.png")
+        self.assertEqual(pictures.names_only("file:///Users/x/Library/Application%20Support/orca/agent-session-attachments/c/a%20b.png"), "a%20b.png")
+
+    def test_everything_else_stays(self):
+        path = "~" + self.FOLDER + "chat-1/"
+        self.assertEqual(pictures.names_only(path + "a b.png and ~/Documents/x y/b.png, " + path + "c.png、~/Library/d.png /tmp/chat-1/e.png"),
+                         "a b.png and ~/Documents/x y/b.png, c.png、~/Library/d.png /tmp/chat-1/e.png")
+        self.assertEqual(pictures.names_only("~" + self.FOLDER + "a.png、~/other/b.png"), "a.png、~/other/b.png")
+        for text in (None, "", "The folder agent-session-attachments/ is Orca's", "~" + self.FOLDER, "`~" + self.FOLDER + "chat-1/`", "~" + self.FOLDER + "chat-1/ holds them",
+                     "~/Library/Application Support/orca/other/a.png", "~/x/agent-session-attachments/chat-1/a.png", "Library/Application Support/orca/agent-session-attachments/chat-1/a.png"):
+            self.assertEqual(pictures.names_only(text), text)
+
+
 class FirstFrameTest(Case):
     """Without play nothing gets out that could move."""
 
@@ -666,6 +691,34 @@ class ServedTest(Case):
         everything = errors.getvalue() + "\n".join(self.log) + "".join(str(h) + b.decode("utf-8", "replace") for _, h, b in answers)
         self.assertIn("a.png", everything)
         self.assertEqual(re.findall(r"SECRET\S*|Application Support|agent-session\S*|" + re.escape(self.home), everything), [])
+
+    def test_a_path_in_a_text_is_shown_as_a_name_everywhere(self):
+        """In the item, the overview, the wall, the board and the look for news. What is stored stays as it is."""
+        folder = "/Users/someone" + PathInTextTest.FOLDER + "chat/"
+        told = {"needs_you": "Is %sq 1.png fine?", "waiting": "For %sw 2.png", "in_progress": "Made %sp 3.png", "planned": "Then %sl 4.png"}
+        clis = []
+        for n, (status, text) in enumerate(told.items(), 1):
+            text = text % folder
+            cli = self.cli(None, item=n)
+            cli.items_by_bot["Nova"][0]["status"] = status
+            cli.events_by_item[n][1:] = [raw_event("e%d" % (n * 100 + 1), "status", 1001, {"from": "planned", "to": status, "note": text}),
+                                         raw_event("e%d" % (n * 100 + 2), "commented", 1001, {"text": text})]
+            cli.items_by_bot["Nova"][0]["lastEventId"] = "e%d" % (n * 100 + 2)
+            clis.append(cli)
+        self.sync(together(*clis))
+        with self.conn() as conn:
+            stored = [r[0] for r in conn.execute("SELECT text FROM events WHERE text IS NOT NULL ORDER BY item_number, event_id")]
+        self.assertEqual(stored, [t % folder.replace("/Users/someone", "~") for t in told.values() for _ in range(2)])
+        want = {"/api/view": ("q 1", "w 2"), "/api/wall": ("w 2",), "/api/board?name=%E6%9C%AA%E5%88%86%E9%A1%9E": ("q 1", "w 2", "p 3", "l 4"),
+                "/api/item/1": ("q 1",), "/api/item/2": ("w 2",), "/api/item/3": ("p 3",), "/api/item/4": ("l 4",)}
+        for home, (path, names) in [(home, w) for home in ("~", "/Users/someone") for w in want.items()]:
+            with self.subTest(home=home, path=path):
+                with self.conn() as conn:  # the second time as if it had never been masked
+                    conn.execute("UPDATE events SET text=replace(text, '~/', ?)", (home + "/",))
+                body = self.request(path)[2].decode()
+                self.assertNotIn("agent-session", body)
+                for name in names:
+                    self.assertRegex(body, "(Is|For|Made|Then) %s.png" % name)
 
     def test_a_page_that_leaves_early_writes_nothing_to_the_log(self):
         self.sync(self.cli([self.put("a.png", PNG)]))

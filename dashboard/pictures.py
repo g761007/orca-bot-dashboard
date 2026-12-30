@@ -25,6 +25,12 @@ MAX_PIXELS, MAX_SIDE = 40_000_000, 20_000
 LINE = "（附圖 %d 張，未保存）"
 _LINE_RE = re.compile(r"\n?（附圖 (\d{1,4}) 張，未保存）\Z")
 
+# A whole path in that folder, as a bot writes it into a text, up to the name of the file. The folder of a chat
+# holds no space and no full stop, so the match cannot run on into the text behind the name.
+_CHAT = r"[\w\-\[\]]+/"
+_PATH_RE = re.compile(r"(?:file://)?(?:~|/Users/[^/\s]+|%s)/%s/(?:%s)*(?!%s)(?=[^\s/`'\"*)>,;:，。、；：）」])" % (
+    re.escape(HOME), "/".join(FOLDER).replace(" ", r"(?:\\? |%20)"), _CHAT, _CHAT))
+
 
 # --- what the sync stores -----------------------------------------------------
 def _name(name):
@@ -66,6 +72,11 @@ def count_line(text):
     """(text without the line that counts the pictures, their number)"""
     m = _LINE_RE.search(text or "")
     return (text[:m.start()], int(m.group(1))) if m else (text, 0)
+
+
+def names_only(text):
+    """A text of a comment or another event for the pages: of a path in Orca's folder only the name is left."""
+    return _PATH_RE.sub("", text) if text and FOLDER[-1] in text else text
 
 
 # --- reading a file -----------------------------------------------------------
