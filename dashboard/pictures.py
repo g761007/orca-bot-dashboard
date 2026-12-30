@@ -200,6 +200,23 @@ def for_page(content):
     return content
 
 
+# A picture inside a text: as Markdown, or as the place of a file in Orca's folder.
+_IN_TEXT_RE = re.compile(r"!\[[^\]\n]*\](?:\([^)\n]*\)|\[[^\]\n]*\])?|(?:file://)?[~/][^\n\"'`<>()\[\]]*?%s/[^\s\"'`<>()\[\]]*" % FOLDER[-1])
+
+
+def leave_out(content):
+    """The same content as if no comment ever had a picture: no names, no number, no place of a file."""
+    def clean(text):
+        return text and _IN_TEXT_RE.sub("", text)
+
+    for e in content["events"]:
+        e["images"], e["text"] = [], clean(count_line(e["text"])[0] if e["text"] else e["text"])
+    content["description"], content["done_means"] = clean(content["description"]), clean(content["done_means"])
+    for link in content["links"] or []:
+        link.update({k: clean(v) for k, v in link.items() if isinstance(v, str)})
+    return content
+
+
 def find(content, event_id, n):
     """The n-th picture (from 0) of that comment as it is stored, or None."""
     for e in content["events"]:

@@ -144,6 +144,12 @@ def missing_items(items):
     return spans
 
 
+def gone_items(data):
+    """missing_items() of everything that is stored. visible.py leaves out items that are stored but not
+    shown, and puts the answer for all of them into "gone": what is hidden is not missing."""
+    return data["gone"] if "gone" in data else missing_items(data["items"])
+
+
 def missing_history(items, events):
     """The same for stored items of which some events are not here, or have no time."""
     spans = []
@@ -202,7 +208,7 @@ def week_charts(data, now_ms, bot=None, roster=()):
             if (status or e.get("kind") == "commented") and e.get("author") in activity:
                 activity[e["author"]][day] += 1
 
-    gone, first_ms = missing_items(data["items"]), first_known_ms(data["items"])
+    gone, first_ms = gone_items(data), first_known_ms(data["items"])
     gone_or_partial = gone + missing_history(items, data["events"])
 
     def known(missing):
@@ -237,7 +243,7 @@ def today_hours(data, now_ms, seen_ms=None, bot=None):
             if at is not None and first <= at <= now_ms and e.get("actor_kind") in moved \
                     and (entered_status(e) or e.get("kind") == "commented"):
                 moved[e["actor_kind"]][(at - first) // HOUR_MS].add(it["number"])
-    missing = missing_items(data["items"]) + missing_history(items, data["events"])
+    missing = gone_items(data) + missing_history(items, data["events"])
     first_ms = first_known_ms(data["items"])
     hours = []
     for n, start in enumerate(starts):
@@ -360,7 +366,7 @@ def build_view(data, now_ms, kind="month", anchor=None, trend="period", project_
     # trend
     last_ok = last_ok_sync(data)
     known_until = last_ok["finished_at"] if last_ok else now_ms
-    coverage_start, missing = first_known_ms(items_raw), missing_items(items_raw)
+    coverage_start, missing = first_known_ms(items_raw), gone_items(data)
     buckets = []
     for b_start, b_end in trend_buckets(kind, anchor, trend):
         bs, be = date_start_ms(b_start), date_start_ms(b_end)

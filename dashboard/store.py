@@ -81,6 +81,9 @@ CREATE TABLE IF NOT EXISTS syncs (
   events_added INTEGER,
   messages_seen INTEGER
 );
+CREATE TABLE IF NOT EXISTS settings_saved (
+  saved INTEGER NOT NULL        -- a row: there was a settings.json, so without one something is wrong
+);
 """
 
 # Columns added after v1; existing databases get them via ALTER TABLE.

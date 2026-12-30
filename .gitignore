@@ -1,5 +1,6 @@
 data/
 projects.ini
+settings.json*
 avatars/
 *.sqlite3
 *.sqlite3-*

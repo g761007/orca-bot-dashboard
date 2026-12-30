@@ -1,0 +1,175 @@
+"""What the pages may know. Everything a page can ask for is built from what comes out of here.
+
+First the projects are found and merged, then the items are filtered, and only what is left is counted,
+sorted and drawn. In a view of the owner's own an item is there only when every project it belongs to
+is recognised and shown. In doubt it is hidden.
+"""
+import hmac
+import itertools
+import json
+import os
+
+from . import messages, metrics, pictures, projects, store
+from .privacy import MASKED
+from .settings import ALL
+
+# Trouble with Orca that says nothing about an item, a bot or a project.
+_PLAIN = {"orca_missing", "orca_not_run", "orca_timeout", "orca_failed", "orca_not_json", "orca_error", "orca_odd",
+          "sync_running", "db_not_written"}
+_SECRET = os.urandom(32)
+# What a command in such an error may say. The name of a bot can stand after these.
+_WORDS = {"bot", "list", "chats", "item", "show", "worktree", "ps", "orchestration", "inbox", "worker-list"}
+
+
+class CannotShow(Exception):
+    """The settings cannot be used, so nobody knows what may be shown. The pages get no reason."""
+
+
+def recognise(name, project_map, records):
+    """The record in the settings for a project as the titles and projects.ini name it now, or None.
+
+    It has to have the name of the record among its own names, and none of them may belong to a record
+    of another project. So a new name counts only while the old one is still an alias, and an alias that
+    moved from one project to another makes nobody visible.
+    """
+    if MASKED in name:  # what stood there is not known, so several projects can look like this
+        return None
+    names = project_map.aliases(name)
+    found = [r for r in records.values() if names.intersection(r["names"])]
+    own = next((r for r in found if r["name"].lower() in names), None)
+    return own if own and len({r["into"] or r["id"] for r in found}) == 1 else None
+
+
+class ShownProjects:
+    """The projects for the pages. Works like projects.ProjectMap, with merged projects as one."""
+
+    def __init__(self, project_map, doc):
+        self._map, self._records = project_map, {p["id"]: p for p in doc["projects"]}
+        view = next((v for v in doc["views"] if v["id"] == doc["active"]), None)
+        self.chosen = view is not None  # only some projects are shown
+        self._groups, self._hidden = (set(view["groups"]), set(view["hidden"])) if view else (set(), set())
+        self._known, self.short_title = {}, project_map.short_title
+
+    def _look_up(self, name):
+        """(name to show, record or None) of a project as the titles and projects.ini name it."""
+        if name not in self._known:
+            record, shown = recognise(name, self._map, self._records), name
+            if record and record["into"]:
+                record = self._records[record["into"]]
+                shown = self._map.owner(record["name"])
+                if shown is None:  # not in projects.ini
+                    shown = record["name"]
+                elif recognise(shown, self._map, self._records) is not record:
+                    record, shown = None, name
+            self._known[name] = shown, record
+        return self._known[name]
+
+    def _is_shown(self, name):
+        record = self._look_up(name)[1]
+        return not self.chosen or bool(record and record["group"] in self._groups and record["id"] not in self._hidden)
+
+    @property
+    def names(self):
+        return list(dict.fromkeys(self._look_up(n)[0] for n in self._map.names if self._is_shown(n)))
+
+    def classify(self, title, pr_refs=()):
+        return list(dict.fromkeys(self._look_up(n)[0] for n in self._map.classify(title, pr_refs)))
+
+    def shown_items(self, items):
+        """The items that may be seen: all their projects are shown, and no pull request is in the
+        repository of a project that is not.
+
+        A name that only the settings still know counts as a project, too. Otherwise a hidden project that
+        is taken out of projects.ini would leave its items to the other project that their title names.
+        """
+        old = {n: [] for r in self._records.values() for n in r["names"] if not self._map.owner(n)}
+        with_old = projects.ProjectMap({**self._map.as_dict(), **old})
+        found = {it["number"]: self._map.classify(it.get("title"), it.get("pr_refs"))
+                 + [n for n in with_old.classify(it.get("title"), it.get("pr_refs")) if n in old] for it in items}
+        known = {n.lower() for names in found.values() for n in names}
+        known.update(n for r in self._records.values() for n in r["names"])
+
+        def may_be_seen(it):
+            repos = [r for r in self._map.of_repos(it.get("pr_refs"))
+                     if self._map.owner(r) or r.lower() in known or MASKED in r]
+            return all(self._is_shown(n) for n in found[it["number"]] + repos)
+
+        return [it for it in items if may_be_seen(it)]
+
+
+def _plain_error(text):
+    """The error of a sync without the number of an item or the name of a bot."""
+    out = []
+    for p in messages.from_text(text) or []:
+        if p["code"] in _PLAIN:
+            p = {k: v for k, v in p.items() if k in ("code", "exit", "path", "reason", "command")}
+            if "command" in p:
+                p["command"] = " ".join(itertools.takewhile(_WORDS.__contains__, str(p["command"]).split()))
+        else:
+            p = {"code": "data_not_read"}
+        if p not in out:
+            out.append(p)
+    return json.dumps(out) if out else None
+
+
+class Seen:
+    """The part of the database that the active view shows. chosen: only some projects are shown."""
+
+    def __init__(self, conn, state, projects_path):
+        if state.problem:
+            raise CannotShow
+        self._conn, self.view, self.project_error = conn, state.view, None
+        try:
+            self.project_map = projects.load(projects_path)
+        except projects.ProjectFileError as e:
+            if state.doc["active"] != ALL:  # no project can be recognised, and the message names some
+                raise CannotShow
+            self.project_map, self.project_error = None, e
+        self._mixed = state.stamp if state.exists else None
+        # whether projects.ini names any project, shown or not
+        self.has_project_file = bool(self.project_map and self.project_map.names)
+        if self.project_map and state.exists:
+            self.project_map = ShownProjects(self.project_map, state.doc)
+        self.chosen = state.doc["active"] != ALL
+        self._data = None
+
+    @property
+    def data(self):
+        """store.load_all() without anything of what is hidden, so nobody can count it."""
+        if self._data is None:
+            data = store.load_all(self._conn)
+            if self.chosen:
+                data["gone"] = metrics.missing_items(data["items"])
+                data["items"] = self.project_map.shown_items(data["items"])
+                numbers, bots = {it["number"] for it in data["items"]}, {it.get("bot") for it in data["items"]}
+                data["events"] = {n: e for n, e in data["events"].items() if n in numbers}
+                data["bots"] = [b for b in data["bots"] if b in bots]
+                data["bots_now"] = [b for b in data["bots_now"] if b in bots]
+                data["messages"] = []  # nothing says which project a message is about
+                data["syncs"] = [dict(s, error=_plain_error(s["error"])) for s in data["syncs"]]
+            self._data = data
+        return self._data
+
+    def content(self, number):
+        """What is stored about an item, or None when there is nothing to show. The texts of an item and its
+        pictures both come through here."""
+        if self.chosen and not any(it["number"] == number for it in self.data["items"]):
+            return None
+        content = store.load_item_content(self._conn, number)
+        return content if content is None or self.view["pictures"] else pictures.leave_out(content)
+
+    def has_bot(self, name):
+        return any(it.get("bot") == name for it in self.data["items"]) if self.chosen else store.is_bot(self._conn, name)
+
+    def live_state(self, live):
+        """live.Live.state(). With settings its two signs of news also change with these, and say nothing about
+        how much there is or happens: they are mixed with a value that only this run of the program knows."""
+        state = live.state(self._conn)
+        if self._mixed:
+            for k in ("data", "live"):
+                state[k] = hmac.new(_SECRET, ("%s %s %s" % (k, state[k], self._mixed)).encode(), "sha256").hexdigest()[:16]
+        return state
+
+    def live_error(self, data):
+        """As _plain_error, for what live.Live met."""
+        return messages.from_text(_plain_error(json.dumps([data])))[0] if data and self.chosen else data

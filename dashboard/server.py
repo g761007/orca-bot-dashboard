@@ -11,7 +11,7 @@ from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlparse
 
-from . import avatars, board, live, metrics, pictures, priority, projects, store, sync, wall
+from . import avatars, board, live, metrics, pictures, priority, projects, settings, store, sync, visible, wall
 from .messages import Problem
 
 HOST = "127.0.0.1"
@@ -45,25 +45,33 @@ def _parse_query(qs):
     return kind, anchor, trend
 
 
-def _parse_wall_query(qs):
+def _parse_wall_query(qs, default):
     q = parse_qs(qs)
-    closed = (q.get("closed") or ["7"])[0]
+    closed = (q.get("closed") or [default])[0]
     if closed not in wall.CLOSED_RANGES:
-        closed = "7"
+        closed = default
     return closed, (q.get("bot") or [""])[0]
 
 
-def _load_project_map(path):
-    """(map, None), or (None, problem) when projects.ini cannot be used."""
-    try:
-        return projects.load(path), None
-    except projects.ProjectFileError as e:
-        return None, e
+def _content(seen, number):
+    if not (number.isascii() and number.isdigit() and len(number) <= 18):  # what SQLite can hold
+        return None
+    return seen.content(int(number))
 
 
 def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH, now_live=None):
     now_live = now_live or live.Live(db_path, log=log)
     avatars_path = os.path.join(os.path.dirname(projects_path), "avatars")
+    owner_settings = settings.Settings(projects_path, db_path)
+    last_problem = [None]
+
+    def log_problem(problem):
+        """Once per kind of trouble, and never a name."""
+        code = problem and problem.code
+        if code != last_problem[0]:
+            last_problem[0] = code
+            log("The settings can be read again" if code is None else
+                "The settings cannot be used (%s). The pages show nothing until that is repaired on /settings." % code)
 
     def start_background_sync():
         if sync.is_syncing():
@@ -118,16 +126,105 @@ def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH, now_live=Non
             self.end_headers()
             self.wfile.write(body)
 
-        def _item(self, number):
-            """What is stored about an item, or None when there is nothing to show. Its texts and its
-            pictures both come through here, so whether an item can be seen is decided in one place."""
-            if not (number.isascii() and number.isdigit() and len(number) <= 18):  # what SQLite can hold
-                return None
-            conn = store.connect_readonly(db_path)
-            try:
-                return store.load_item_content(conn, int(number))
-            finally:
-                conn.close()
+        def _answer(self, build):
+            """Send what build(seen, now) makes of the part of the database that may be seen: (status, body,
+            content type), or None when there is nothing to show. All data for the pages leaves through here.
+
+            When the settings or projects.ini change while it is being made, it is made again: an answer
+            with what was just hidden never leaves.
+            """
+            for _ in range(3):
+                conn = store.connect_readonly(db_path)
+                try:
+                    state = owner_settings.read(conn)
+                    log_problem(state.problem)
+                    answer = build(visible.Seen(conn, state, projects_path))
+                except visible.CannotShow:
+                    break
+                finally:
+                    conn.close()
+                if owner_settings.stamp() == state.stamp:
+                    return self._send(*answer) if answer else self._fail(404, "not_found")
+            self._fail(503, "data_not_read")
+
+        # --- one function per address; seen (visible.Seen) is all they know of the database
+        def _view(self, query):
+            kind, anchor, trend = _parse_query(query)
+
+            def build(seen):
+                view = metrics.build_view(seen.data, sync.now_ms(), kind, anchor, trend, seen.project_map)
+                view["priority"] = priority.build_priority(view, seen.data, seen.project_map, seen.content)
+                view["sync"]["syncing"] = sync.is_syncing()
+                view["pictures"] = avatars.available(avatars_path, view["bots"])
+                view["zone"] = metrics.local_zone()
+                view["project_error"] = seen.project_error and seen.project_error.data()
+                view["project_file_missing"] = bool(seen.project_map) and not seen.has_project_file
+                return 200, view
+            self._answer(build)
+
+        def _wall(self, query):
+            def build(seen):
+                closed, bot = _parse_wall_query(query, seen.view["closed"])
+                if seen.project_error:  # nothing rather than wrong lanes
+                    return 200, {"project_error": seen.project_error.data(), "closed": closed, "bot": bot}
+                data, now = seen.data, sync.now_ms()
+                answer = dict(wall.build_wall(data, now, seen.project_map, closed, bot),
+                              week=metrics.week_charts(data, now, bot),
+                              today=metrics.today_hours(data, now, now_live.items_good_at, bot))
+                live.add_to_wall(answer, data, now_live, seen.project_map, seen.chosen)
+                answer["live"]["error"] = seen.live_error(answer["live"]["error"])
+                return 200, answer
+            self._answer(build)
+
+        def _board(self, query):
+            def build(seen):
+                closed, bot = _parse_wall_query(query, seen.view["closed"])
+                if seen.project_error:
+                    return 200, {"project_error": seen.project_error.data(), "closed": closed, "bot": bot}
+                name = (parse_qs(query).get("name") or [""])[0]
+                return 200, board.build_board(seen.data, sync.now_ms(), seen.project_map, name, seen.content, closed, bot,
+                                              with_uncategorized=not seen.chosen)
+            self._answer(build)
+
+        def _item(self, query, number):
+            def build(seen):
+                content = _content(seen, number)
+                return content and (200, pictures.for_page(content))
+            self._answer(build)
+
+        def _picture(self, query):  # the n-th of a comment; which file that is, only the database says
+            q = {k: v[0] for k, v in parse_qs(query).items()}
+
+            def build(seen):
+                content, n = _content(seen, q.get("item", "")), q.get("n", "")
+                image = pictures.find(content, q.get("comment"), int(n)) if content and re.fullmatch("[0-9]{1,4}", n) else None
+                picture = image and pictures.load(image, play=q.get("play") == "1")
+                return picture and (200, picture[1], picture[0])
+            self._answer(build)
+
+        def _avatar(self, query):  # a query, so that any bot name works
+            name = (parse_qs(query).get("name") or [""])[0]
+
+            def build(seen):
+                picture = avatars.load(avatars_path, name) if seen.has_bot(name) else None
+                return picture and (200, picture[1], picture[0])
+            self._answer(build)
+
+        def _status(self, query):
+            self._send(200, {"syncing": sync.is_syncing()})
+
+        def _look(self, query):  # from a project board that somebody can see
+            now_live.look()
+            self._answer(lambda seen: (200, seen.live_state(now_live)))
+
+        def _sync(self, query):
+            self._send(202, {"state": start_background_sync()})
+
+        # Every address that answers with data. tests/test_visible.py asks all of them for what is hidden,
+        # and fails when one is new here.
+        GET = {"/api/view": _view, "/api/wall": _wall, "/api/board": _board, "/api/item/": _item,
+               "/api/picture": _picture, "/api/avatar": _avatar, "/api/status": _status}
+        POST = {"/api/sync": _sync, "/api/look": _look}
 
         def do_GET(self):
             try:
@@ -149,66 +246,10 @@ def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH, now_live=Non
                 # The query goes along as it came, but never as anything else than printable ASCII.
                 query = quote(url.query, safe=string.punctuation, encoding="latin-1")
                 return self._send(302, b"", "text/plain; charset=utf-8", [("Location", "/board" + (query and "?" + query))])
-            if url.path == "/api/view":
-                kind, anchor, trend = _parse_query(url.query)
-                project_map, project_error = _load_project_map(projects_path)
-                conn = store.connect_readonly(db_path)
-                try:
-                    data = store.load_all(conn)
-                    view = metrics.build_view(data, sync.now_ms(), kind, anchor, trend, project_map)
-                    view["priority"] = priority.build_priority(
-                        view, data, project_map, lambda n: store.load_item_content(conn, n))
-                finally:
-                    conn.close()
-                view["sync"]["syncing"] = sync.is_syncing()
-                view["pictures"] = avatars.available(avatars_path, view["bots"])
-                view["zone"] = metrics.local_zone()
-                view["project_error"] = project_error and project_error.data()
-                view["project_file_missing"] = bool(project_map) and not project_map.names
-                return self._send(200, view)
-            if url.path in ("/api/wall", "/api/board"):
-                closed, bot = _parse_wall_query(url.query)
-                project_map, project_error = _load_project_map(projects_path)
-                if project_error:  # nothing rather than wrong lanes
-                    return self._send(200, {"project_error": project_error.data(), "closed": closed, "bot": bot})
-                conn = store.connect_readonly(db_path)
-                try:
-                    data, now = store.load_all(conn), sync.now_ms()
-                    if url.path == "/api/wall":
-                        answer = dict(wall.build_wall(data, now, project_map, closed, bot),
-                                      week=metrics.week_charts(data, now, bot),
-                                      today=metrics.today_hours(data, now, now_live.items_good_at, bot))
-                        return self._send(200, live.add_to_wall(answer, data, now_live, project_map))
-                    name = (parse_qs(url.query).get("name") or [""])[0]
-                    return self._send(200, board.build_board(
-                        data, now, project_map, name, lambda n: store.load_item_content(conn, n), closed, bot))
-                finally:
-                    conn.close()
+            if url.path in self.GET:
+                return self.GET[url.path](self, url.query)
             if url.path.startswith("/api/item/"):
-                content = self._item(url.path[len("/api/item/"):])
-                if content is None:
-                    return self._fail(404, "not_found")
-                return self._send(200, pictures.for_page(content))
-            if url.path == "/api/picture":  # the n-th of a comment; which file that is, only the database says
-                q = {k: v[0] for k, v in parse_qs(url.query).items()}
-                content, n = self._item(q.get("item", "")), q.get("n", "")
-                image = pictures.find(content, q.get("comment"), int(n)) if content and re.fullmatch("[0-9]{1,4}", n) else None
-                picture = image and pictures.load(image, play=q.get("play") == "1")
-                if not picture:
-                    return self._fail(404, "not_found")
-                return self._send(200, picture[1], picture[0])
-            if url.path == "/api/avatar":  # a query, so that any bot name works
-                name = (parse_qs(url.query).get("name") or [""])[0]
-                conn = store.connect_readonly(db_path)
-                try:
-                    picture = avatars.load(avatars_path, name) if store.is_bot(conn, name) else None
-                finally:
-                    conn.close()
-                if picture is None:
-                    return self._fail(404, "not_found")
-                return self._send(200, picture[1], picture[0])
-            if url.path == "/api/status":
-                return self._send(200, {"syncing": sync.is_syncing()})
+                return self._item(url.query, url.path[len("/api/item/"):])
             name = "index.html" if url.path in ("/", "/index.html", "/board", "/project") else url.path.lstrip("/")
             if name.startswith("static/"):
                 name = name[len("static/"):]
@@ -225,20 +266,14 @@ def make_handler(db_path, log, projects_path=projects.DEFAULT_PATH, now_live=Non
         def do_POST(self):
             if self._refused():
                 return
-            if urlparse(self.path).path == "/api/sync":
-                return self._send(202, {"state": start_background_sync()})
-            if urlparse(self.path).path == "/api/look":  # from a project board that somebody can see
-                now_live.look()
-                try:
-                    conn = store.connect_readonly(db_path)
-                    try:
-                        return self._send(200, now_live.state(conn))
-                    finally:
-                        conn.close()
-                except sqlite3.Error as e:
-                    log("The database cannot be read: %s" % e)
-                    return self._fail(503, "db_not_read")
-            return self._fail(404, "not_found")
+            url = urlparse(self.path)
+            if url.path not in self.POST:
+                return self._fail(404, "not_found")
+            try:
+                self.POST[url.path](self, url.query)
+            except sqlite3.Error as e:
+                log("The database cannot be read: %s" % e)
+                self._fail(503, "db_not_read")
 
     return Handler
 
@@ -270,10 +305,15 @@ def periodic_sync(db_path, log, stop):
 
 
 def serve(db_path, port=None, log=print):
-    project_map, project_error = _load_project_map(projects.DEFAULT_PATH)
-    if project_error:
-        log("There is a problem in projects.ini: %s. Fix it and reload the page; no restart is needed." % project_error)
-    elif not project_map.names:
+    try:
+        no_names, problem = not projects.load().names, None
+    except projects.ProjectFileError as e:
+        # The message can name projects, and somebody who uses the settings may want to hide some.
+        hide = os.path.lexists(os.path.join(os.path.dirname(projects.DEFAULT_PATH), settings.FILE))
+        no_names, problem = False, "see the settings page" if hide else e
+    if problem:
+        log("There is a problem in projects.ini: %s. Fix it and reload the page; no restart is needed." % problem)
+    elif no_names:
         log("No projects.ini: projects are named after the repository of the pull request. "
             "To use your own names: cp projects.example.ini projects.ini, then edit it.")
     try:
