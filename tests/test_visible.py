@@ -7,7 +7,6 @@ import sqlite3
 import tempfile
 import threading
 import unittest
-from http.server import ThreadingHTTPServer
 from unittest import mock
 from urllib.parse import quote
 
@@ -140,7 +139,7 @@ class Site(unittest.TestCase):
         self.live = live.Live(self.db, cli=self.cli, log=self.logged.append, sign=lambda: None)
         self.handler = server.make_handler(self.db, self.logged.append, self.ini, self.live)
         self.settings = settings.Settings(self.ini, self.db)
-        httpd = ThreadingHTTPServer(("127.0.0.1", 0), self.handler)
+        httpd = server.Server(("127.0.0.1", 0), self.handler)  # as many may wait to be accepted as in the program
         self.addCleanup(httpd.server_close)
         self.addCleanup(httpd.shutdown)
         threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
