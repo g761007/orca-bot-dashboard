@@ -150,7 +150,8 @@ Cedar =
   - OpenAI、Anthropic、GitHub、GitLab、AWS、Google、Stripe、Slack、npm、PyPI、Hugging Face、Linear、Notion、SendGrid、Telegram 的金鑰，以及 Slack 和 Discord 的 webhook
   - 有名稱而且看起來像密碼的值，例如 `password=…`、`secret: …`、`api_key = …`、`--password …`、`密碼是 …`
 - **還是不要把金鑰或密碼貼進項目。** 遮蔽是依樣式判斷的，會有漏，例如沒有數字的密碼。如果貼過，請更換它：在 Orca 刪掉後，這裡還會留著。專案名稱、repo 名稱和其他文字都照原樣存。
-- **留言裡的圖片不會遮蔽。** 截圖裡看得到的文字，在這裡也看得到。圖檔留在 Orca 自己的資料夾（`~/Library/Application Support/orca/agent-session-attachments`），每次都從那裡讀，不會複製或修改。Orca 刪掉的圖片，這裡也看不到。只顯示 20 MB 以內的 PNG、JPEG、GIF 和 WebP。
+- **留言裡的圖片不會遮蔽。** 截圖裡看得到的文字，在這裡也看得到。圖檔留在 Orca 自己的資料夾（`~/Library/Application Support/orca/agent-session-attachments`），每次都從那裡讀，不會複製或修改。Orca 刪掉的圖片，這裡也看不到。只顯示 PNG、JPEG、GIF 和 WebP，最大 20 MB、4,000 萬像素，任一邊不超過 20,000 px。
+- **圖片在 Orca 附件資料夾裡的位置會存進資料庫，不遮蔽，** 因為要靠它找到檔案。裡面有一段 Orca 的對話編號。這個位置不會送到頁面。
 - **你的圖片：** `avatars/` 裡的檔案只會讀取，不會修改、複製或傳到別處。
 - **瀏覽器裡：** 頁面本身只存你選的語言，以及你選的淺色或深色（只在和系統設定不同時才存）。瀏覽器的瀏覽記錄會留下頁面的網址和標題，單一專案的網址裡有專案名稱。如果瀏覽器有同步瀏覽記錄，也會傳到你的其他裝置。
 - **留在這台電腦上：** 這個程式不會把任何資料傳到網路上。它只執行本機 `orca` 的讀取指令（`bot list`、`bot chats`、`bot item list`、`bot item show`、`orchestration inbox`），頁面也不會從其他網站載入東西。點 PR 連結時才會打開 GitHub。
