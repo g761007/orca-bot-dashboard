@@ -313,6 +313,106 @@ class HiddenTest(Site):
         self.assertEqual((left["description"], left["links"][0]["label"]), ("a  b", ""))
 
 
+class SaidTest(Site):
+    """A comment or a note that names a hidden project is not there, and nothing shows that one is missing."""
+
+    def setUp(self):
+        super().setUp()
+        self.now = sync.now_ms()
+        for patch in (mock.patch.object(sync, "now_ms", lambda: self.now), mock.patch.object(self.live, "look", lambda: None)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def sql(self, *statements):
+        conn = sqlite3.connect(self.db)
+        with conn:
+            for statement in statements:
+                conn.execute(*statement)
+        conn.close()
+
+    def say(self, ident, number, at, text, kind="commented", status=None, images=None):
+        self.sql(("DELETE FROM events WHERE event_id=?", (ident,)),
+                 ("INSERT INTO events VALUES(?,?,?,'bot',?,?,?,'Atlas',?,?)", (number, ident, kind, at, status, status, text, images)),
+                 ("UPDATE items SET last_activity_at=?, updated_at=? WHERE number=?", (at, at, number)))
+
+    def picture(self, name):
+        return json.dumps([{"file": "s3/a.png", "name": name, "bytes": len(PNG)}])
+
+    def say_all(self, at, name):
+        self.say("x1", 1, at, "As in %s, please" % name)
+        self.say("x2", 2, at, "for " + name, "status", "waiting")  # a new note on the same status
+        self.say("x3", 3, at, "look", images=self.picture(name + ".png"))
+        self.say("x4", 4, at, "[%s](https://x.org) is\nnext" % name)
+
+    def test_no_answer_tells_that_there_was_something(self):
+        self.settings.write(chosen())
+        for whole in (1, 0):
+            self.sql(("UPDATE items SET events_complete=?", (whole,)))
+            found = []
+            for at, name in ((self.now - 1000, MARK + "project"), (self.now - 100 * HOUR, MARK + "alias"), (self.now - 5 * HOUR, MARK + "repo")):
+                self.say_all(at, name)
+                found.append(self.answers())
+            self.assertEqual(found[0], found[1])
+            self.assertEqual(found[0], found[2])
+            self.assertNotIn(MARK, repr(self.logged))
+            if whole:  # and as if nobody had said it
+                self.sql(("DELETE FROM events WHERE event_id LIKE 'x%'",),
+                         *(("UPDATE items SET last_activity_at=(SELECT MAX(at) FROM events WHERE item_number=number) WHERE number=?", (n,))
+                           for n in range(1, 5)))
+                self.assertEqual(found[0], self.answers())
+
+    def test_it_is_still_there_where_all_is_shown(self):
+        self.say_all(self.now - 1000, MARK + "project")
+        for doc in (None, chosen(active="all")):
+            if doc:
+                self.settings.write(doc)
+            self.assertEqual([e["id"] for n in range(1, 5) for e in self.json("/api/item/%d" % n)["events"] if e["id"][0] == "x"],
+                             ["x1", "x2", "x3", "x4"])
+        self.assertEqual(self.json("/api/settings")["left_out"], {"all": 0, "v1": 4})
+
+    def test_a_picture_goes_with_its_comment(self):
+        self.say("x3", 3, self.now, "look", images=self.picture(MARK + "project.png"))
+        self.say("y3", 3, self.now, "look", images=self.picture("plain.png"))
+        ask = lambda ident: self.ask("/api/picture?item=3&n=0&comment=" + ident)
+        self.assertEqual((ask("x3")[0], ask("y3")[0]), (200, 200))
+        self.settings.write(chosen())
+        self.assertEqual((ask("x3"), ask("y3")[0]), (ask("nothing"), 200))
+
+    def test_the_change_of_a_status_stays_without_its_note(self):
+        self.settings.write(chosen())
+        self.sql(("UPDATE events SET text=NULL WHERE event_id='z2'",))
+        plain = self.answers()
+        self.sql(("UPDATE events SET text=? WHERE event_id='z2'", ("for %sproject" % MARK,)))
+        self.assertEqual(self.answers(), plain)
+        self.assertEqual([(e["id"], e["text"]) for e in self.json("/api/item/2")["events"]][-1], ("z2", None))
+        self.assertEqual(self.json("/api/settings")["left_out"]["v1"], 1)
+
+    def test_the_newest_words_that_are_shown_count(self):
+        self.settings.write(chosen())
+        self.say("y3", 3, self.now - 2000, "Halfway there.")
+        self.say("y2", 2, self.now - 2000, "for the plan", "status", "waiting")
+        self.say_all(self.now - 1000, MARK + "project")
+        cards = {c["number"]: c for name in ("Fern", "Moss") for col in self.json("/api/board?name=" + name)["columns"].values() for c in col["items"]}
+        self.assertEqual((cards[3]["note"], cards[3]["updated_at"]), ("Halfway there.", self.now - 2000))
+        self.assertEqual(cards[2]["note"], "for the plan")
+
+    def test_a_question_from_before_is_a_comment(self):
+        self.settings.write(chosen())
+        self.sql(("UPDATE events SET text='Like %sproject?' WHERE event_id='a1'" % MARK,), ("UPDATE items SET status='in_progress' WHERE number=1",))
+        self.assertEqual([e["id"] for e in self.json("/api/item/1")["events"]], ["m1", "c1", "z1"])
+
+    def test_an_item_is_hidden_when_its_own_words_name_a_hidden_project(self):
+        self.settings.write(chosen())
+        for change, back in (("UPDATE items SET description=? WHERE number=1", "plain words"), ("UPDATE items SET done_means=? WHERE number=1", "plain words"),
+                             ("UPDATE events SET text=? WHERE event_id='a1'", "Please decide")):
+            self.sql((change, ("Like %sproject?" % MARK,)))
+            self.assertEqual(self.ask("/api/item/1"), self.ask("/api/item/999"), change)
+            self.assertEqual([i["number"] for i in self.json("/api/view")["items"]], [n for n in SHOWN if n != 1])
+            self.assertEqual(self.json("/api/wall")["asks"]["rows"], [])
+            self.sql((change, (back,)))
+            self.assertEqual(self.ask("/api/item/1")[0], 200)
+
+
 class UnsureTest(Site):
     """Whatever is wrong, the pages never go back to everything."""
 
@@ -475,7 +575,7 @@ class RecognisedTest(Site):
         doc["projects"].append(project("p9", "[已遮蔽]", group="g1"))
         project_map = visible.ShownProjects(server.projects.ProjectMap({}), doc)
         with mock.patch.object(server.projects, "mask_text", lambda t: "[已遮蔽]"):
-            self.assertEqual(project_map.shown_items([{"number": 1, "title": "x", "pr_refs": ["o/r#1"]}], {}), [])
+            self.assertEqual(project_map.shown_items([{"number": 1, "title": "x", "pr_refs": ["o/r#1"]}], {}, None), ([], {}))
 
 
 class WriteTest(Site):

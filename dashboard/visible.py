@@ -87,11 +87,14 @@ class ShownProjects:
         records = [self._look_up(n)[1] for n in self._map.classify(item.get("title"), item.get("pr_refs"))]
         return {r["id"] for r in records if r}
 
-    def shown_items(self, items, links):
-        """The items that may be seen: all their projects are shown, every pull request and address is in the
-        repository of a project that is shown, and neither the title nor a link names another project.
+    def shown_items(self, items, links, load_content):
+        """(the items that may be seen, {number: ids of their events that name a project that is not shown})
 
-        links: {number: [label or address]}. A name that only the settings still know counts, too.
+        All projects of such an item are shown, every pull request and address is in the repository of a
+        project that is shown, and neither the title nor a link nor what _events_to_hide() says names another
+        project. A name that only the settings still know counts, too.
+
+        links: {number: [label or address]}. load_content(number): as store.load_item_content.
         """
         found = {it["number"]: self._map.classify(it.get("title"), it.get("pr_refs")) for it in items}
         known = {n: self._is_shown(p) for p in self._map.names for n in self._map.aliases(p)}
@@ -99,15 +102,45 @@ class ShownProjects:
             if n != projects.UNCATEGORIZED:
                 known.setdefault(n.lower(), self._is_shown(n))
         shown, hidden = ([names.Name(n) for n, yes in known.items() if yes is wanted] for wanted in (True, False))
-        folders = names.common_folders(links, found)
+        folders, left_out = names.common_folders(links, found), {}
+        clean = names.without_anywhere(folders)
+
+        def names_hidden(texts):
+            return names.mentions([clean(t) for t in texts if t], hidden, shown)
 
         def may_be_seen(it):
             places = links.get(it["number"], [])
             repos = self._map.of_repos([*(it.get("pr_refs") or ()), *filter(None, map(repository, places))])
-            return all(self._is_shown(n) for n in found[it["number"]] + repos) and not names.mentions(
-                [mask_title(it.get("title")), *(names.without(folders, p) for p in places)], hidden, shown)
+            if not all(self._is_shown(n) for n in found[it["number"]] + repos) or names.mentions(
+                    [mask_title(it.get("title")), *(names.without(folders, p) for p in places)], hidden, shown):
+                return False
+            events = _events_to_hide(it, load_content(it["number"]), names_hidden)
+            if events:
+                left_out[it["number"]] = events
+            return events is not None
 
-        return [it for it in items if may_be_seen(it)]
+        return [it for it in items if may_be_seen(it)], left_out
+
+
+def _events_to_hide(item, content, names_hidden):
+    """The ids of the comments and notes that name a project that is not shown, with the names of their pictures.
+    None when the description, the done-means or the question that waits for the owner does: then the item is hidden."""
+    about = [content["description"], content["done_means"]]
+    said = {e["id"]: [pictures.names_only(e["text"]), *(i.get("name") for i in e["images"] or ())] for e in content["events"]}
+    if not names_hidden(about + [t for texts in said.values() for t in texts]):  # one look, and mostly the only one
+        return set()
+    found = {ident for ident, texts in said.items() if names_hidden(texts)}
+    asked_at = item.get("status") == "needs_you" and next(  # as board.question_to_owner
+        (e["at"] for e in reversed(content["events"]) if e["to_status"] == "needs_you"), False)
+    asked = {e["id"] for e in content["events"] if e["kind"] == "commented" and e["at"] == asked_at}
+    return None if names_hidden(about) or found & asked else found
+
+
+def _without(events, left_out, ident, text):
+    """The events of an item without what left_out names. A change of the status stays and has no note; a comment
+    is not there, and neither is a new note on the same status, which is nothing else than its note."""
+    return [dict(e, **{text: None}) if e[ident] in left_out else e for e in events
+            if e[ident] not in left_out or metrics.entered_status(e)]
 
 
 def _plain_error(text):
@@ -149,7 +182,7 @@ class Seen:
         if self.project_map and state.exists:
             self.project_map = ShownProjects(self.project_map, state.doc)
         self.chosen = state.doc["active"] != ALL
-        self._data = None
+        self._data, self._left_out = None, {}
 
     @property
     def data(self):
@@ -158,9 +191,13 @@ class Seen:
             data = store.load_all(self._conn)
             if self.chosen:
                 data["gone"] = metrics.missing_items(data["items"])
-                data["items"] = self.project_map.shown_items(data["items"], store.load_links(self._conn))
+                data["items"], self._left_out = self.project_map.shown_items(
+                    data["items"], store.load_links(self._conn), lambda n: store.load_item_content(self._conn, n))
                 numbers, bots = {it["number"] for it in data["items"]}, {it.get("bot") for it in data["items"]}
                 data["events"] = {n: e for n, e in data["events"].items() if n in numbers}
+                for it in data["items"]:
+                    if it["number"] in self._left_out:
+                        self._leave_out_events(it, data["events"])
                 data["bots"] = [b for b in data["bots"] if b in bots]
                 data["bots_now"] = [b for b in data["bots_now"] if b in bots]
                 data["messages"] = []  # nothing says which project a message is about
@@ -175,12 +212,22 @@ class Seen:
             self._data = data
         return self._data
 
+    def _leave_out_events(self, item, events):
+        """Also from the times that Orca gives for the item, which may be those of an event that is not there now."""
+        n, before = item["number"], events[item["number"]]
+        events[n] = _without(before, self._left_out[n], "event_id", "note")
+        if len(events[n]) < len(before):
+            item["last_activity_at"] = item["updated_at"] = max(
+                (e["at"] for e in events[n] if e["at"] is not None), default=item["created_at"])
+
     def content(self, number):
         """What is stored about an item, or None when there is nothing to show. The texts of an item and its
         pictures both come through here."""
         if self.chosen and not any(it["number"] == number for it in self.data["items"]):
             return None
         content = store.load_item_content(self._conn, number)
+        if content and number in self._left_out:
+            content["events"] = _without(content["events"], self._left_out[number], "id", "text")
         if content and not self.view["pictures"]:  # first, while the name of a file still stands in its folder
             content = pictures.leave_out(content)
         for e in content["events"] if content else ():

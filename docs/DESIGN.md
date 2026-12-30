@@ -135,7 +135,7 @@ A view shows some projects and hides all others. All shows everything and is alw
 - What is hidden answers exactly like what does not exist.
 - A bot is listed only when it has an item that is shown, and has a state only while its worker is busy with one. Undelivered messages name no project, so a view of your own has none. An error of Orca loses the number of the item and the name of the bot.
 - An item that is hidden is no gap in a chart. An item that Orca removed before it was stored still is.
-- The texts of an item that is shown stay as they are, also where they speak of a hidden project.
+- An item is hidden, too, when its description, its done-means or the question that waits for the owner names such a project. A comment that does, in its text or in the name of a picture, is not there, and the picture is not either. A change of the status stays and looks as if it had no note; a new note on the same status is not there at all. No number and no time counts what is left out: the last activity, for one, is that of the newest event that is shown. Only the settings page says how many are left out. The author of a comment is still named.
 - Without pictures, neither a title nor the reason of a wait keeps the place or the name of one. An item has no pictures, no number of them, no names and no places of files, and `/api/picture` answers as if there were none.
 - The two signs of news of `/api/look` are mixed with a random value as soon as there are settings, so they tell nothing.
 - When the settings change while an answer is made, it is made again.
@@ -148,9 +148,10 @@ A view shows some projects and hides all others. All shows everything and is alw
 - Upper and lower case, full-width letters and invisible characters make no difference. An address counts as it is and with its `%20` and the like written out.
 - A name in Latin letters has to be a word of its own. `-`, `_`, a full stop, a digit and a new capital letter end a word: `Dragon` is in `dragon-ios`, `my_dragon`, `dragon2` and `DragonKit`, but not in `dragonfly`. A name that ends with a digit is not in one with more digits. Short names follow the same rule: `AI` is in `ai-tool`, not in `main`.
 - The words of a name can be written together, or with spaces, `-`, `_` or full stops between them: `Star Quest` is also `star-quest` and `StarQuest`.
+- The marks of Markdown between two words of a name make no difference (`**Star** Quest`). A name with a mark inside a word is not found.
 - A Chinese name counts anywhere. A name in katakana is not in a longer run of katakana.
 - A name does not count where it is only a part of a longer name that is shown: `orca` in `orca-bot-dashboard`.
-- Folders above all work can be called like a project. The beginning of a path, the site and owner of an address and the owner of a repository say nothing when more than half of all links of that kind have it, in items of at least three projects.
+- Folders above all work can be called like a project. The beginning of a path, the site and owner of an address and the owner of a repository say nothing when more than half of all links of that kind have it, in items of at least three projects. They say nothing in a description or a comment either.
 
 **The file** is `settings.json` beside `projects.ini`, readable only for its owner and not in Git. `projects.ini` stays yours; the page never writes it. A change is written to a new file (`settings.json.writing-…`) that then replaces the old one; what a killed program left of such files goes with the next change. The page sends back the state it started from (`base`, made of both files), and when one of them is another one by then, nothing is saved.
 

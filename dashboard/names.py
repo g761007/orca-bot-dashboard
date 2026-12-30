@@ -8,7 +8,7 @@ from unicodedata import normalize
 from urllib.parse import unquote
 
 _UNSEEN_RE = re.compile("[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]")
-_GAP = r"[\s_.\-]"
+_GAP = r"[\s_.\-*`~\\]"  # with the marks of Markdown, which a reader does not see
 _GAP_RE = re.compile(_GAP + "+")
 # "StarQuest" and "DRAGONKit" are two words each.
 _HUMP = r"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])"
@@ -92,3 +92,12 @@ def common_folders(links, projects):
 
 def without(folders, text):
     return next((text[len(f):] for f in folders if text.startswith(f)), text)
+
+
+def without_anywhere(folders):
+    """A function that takes the same beginnings out of a text that somebody wrote. The owner of a repository
+    counts as one only in owner/name#1."""
+    if not folders:
+        return lambda text: text
+    found = re.compile("|".join(re.escape(f) + ("" if f[0] in "~/" or "://" in f else r"(?=[\w.\-]+#\d)") for f in folders))
+    return lambda text: found.sub("/", text)

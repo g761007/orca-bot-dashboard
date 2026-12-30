@@ -3,7 +3,7 @@ import time
 import unittest
 
 from dashboard import pictures
-from dashboard.names import Name, common_folders, mentions, without
+from dashboard.names import Name, common_folders, mentions, without, without_anywhere
 from dashboard.projects import ProjectMap
 
 
@@ -24,6 +24,10 @@ class MentionTest(unittest.TestCase):
             for text in ("Star Quest", "star-quest-poc", "STAR_QUEST", "StarQuest", "star.quest", "star%20quest"):
                 self.assertTrue(found(text, name), (text, name))
             self.assertFalse(found("a star on a quest", name))
+
+    def test_marks_of_markdown_between_the_words(self):
+        for text in ("**Star** Quest", "star\\_quest", "`star`-`quest`", "~~Star~~Quest"):
+            self.assertTrue(found(text, "Star Quest"), text)
 
     def test_short_names_digits_and_signs(self):
         self.assertTrue(found("fix ai-tool", "AI"))
@@ -58,6 +62,15 @@ class FolderTest(unittest.TestCase):
     def test_what_all_have_in_common_names_nobody(self):
         folders = common_folders(self.LINKS, self.PROJECTS)
         self.assertEqual([without(folders, t) for t in self.LINKS[1]], ["a1.py", "issues/1".join(("fern/", "")), "fern#1"])
+
+    def test_the_same_in_a_text(self):
+        clean = without_anywhere(common_folders(self.LINKS, self.PROJECTS))
+        for text in ("see ~/work/dragon/fern/a.py", "(https://github.com/dragon/fern)", "in ~/work/dragon/"):
+            self.assertEqual(found(clean(text), "Dragon"), "github" in text, text)  # the owner there is acme
+        self.assertFalse(found(clean("merged acme/fern#12"), "Acme"))
+        for text in ("ask acme/fern", "~/work/dragon/dragon-ios", "the dragon app"):
+            self.assertTrue(found(clean(text), "Acme") or found(clean(text), "Dragon"), text)
+        self.assertEqual(without_anywhere([])("a/b"), "a/b")
 
     def test_a_folder_of_few_projects_or_few_items_still_does(self):
         self.assertEqual(common_folders(self.LINKS, dict.fromkeys(self.LINKS, ["Fern", "Moss"])), [])

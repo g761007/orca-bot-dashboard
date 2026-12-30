@@ -1,4 +1,5 @@
 """What the settings page asks for and saves. Only this page may see it: it names what is hidden."""
+import functools
 import hashlib
 
 from . import projects, settings, store, visible
@@ -27,6 +28,7 @@ class Page:
         self.rows = {p["id"]: dict(p, now=False, unsure=False) for p in state.doc["projects"]}  # {id: record}
         self.items = [] if self.ini_error else store.load_all(conn)["items"]
         self._links = {} if self.ini_error else store.load_links(conn)
+        self._load_content = functools.lru_cache(maxsize=None)(lambda number: store.load_item_content(conn, number))
         listed = []
         in_items = [n for it in self.items for n in self._map.classify(it.get("title"), it.get("pr_refs"))]
         for name in dict.fromkeys(self._map.names + in_items):
@@ -51,21 +53,24 @@ class Page:
         return {
             "base": self.state.stamp, "problem": self.state.problem and self.state.problem.data(),
             "project_error": self.ini_error and self.ini_error.data(),
+            "left_out": self.count(self.state.doc)["left_out"],
             "settings": dict(doc, projects=[{k: r[k] for k in ("id", "name", "group", "into", "now", "unsure")}
                                             for r in self.rows.values()]),
         }
 
     def count(self, doc):
-        """How many items each view shows and each project has with these settings, by the rules of the pages."""
-        views, own = {}, {}
+        """How many items each view shows and each project has with these settings, by the rules of the pages.
+        left_out: how many comments and notes of these items a view does not show."""
+        views, own, left_out = {}, {}, {}
         for view in [settings.ALL] + [v["id"] for v in doc["views"]]:
             shown = visible.ShownProjects(self._map, dict(doc, active=view))
-            views[view] = len(shown.shown_items(self.items, self._links)) if shown.chosen else len(self.items)
+            items, events = shown.shown_items(self.items, self._links, self._load_content) if shown.chosen else (self.items, {})
+            views[view], left_out[view] = len(items), sum(map(len, events.values()))
             if not shown.chosen:
                 for it in self.items:
                     for ident in shown.ids(it):
                         own[ident] = own.get(ident, 0) + 1
-        return {"views": views, "projects": own}
+        return {"views": views, "projects": own, "left_out": left_out}
 
     def changed(self, sent):
         """The new settings from what the page sent: the same, but a project is only {id, group, into}.
