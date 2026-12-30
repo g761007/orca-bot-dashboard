@@ -311,8 +311,20 @@
     "item.no_comments": "No comments",
     "item.comments_gone": "No comments, or no longer in Orca",
     "item.owner": "Owner",
-    "item.images": {"one": "({n} image, not stored)", "other": "({n} images, not stored)"},
     "item.masked": "[masked]",
-    "item.other_site": " ({host})"
+    "item.other_site": " ({host})",
+
+    "picture.gone": "No longer on this computer",
+    "picture.later": "Cannot be read right now. Try again",
+    "picture.unread": {"one": "{n} picture, not synced yet", "other": "{n} pictures, not synced yet"},
+    "picture.open": "Enlarge picture {n} of {of}: {name}",
+    "picture.open_moving": "Enlarge animated picture {n} of {of}: {name}",
+    "picture.more": {"one": "Show {n} more picture", "other": "Show {n} more pictures"},
+    "picture.count": "{n} of {of}",
+    "picture.previous": "Previous picture",
+    "picture.next": "Next picture",
+    "picture.play": "Play",
+    "picture.stop": "Stop",
+    "picture.close": "Close picture"
   }
 };

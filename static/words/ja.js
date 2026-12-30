@@ -312,8 +312,20 @@
     "item.no_comments": "コメントはありません",
     "item.comments_gone": "コメントがないか、Orca に残っていません",
     "item.owner": "オーナー",
-    "item.images": "（画像{n}枚、保存していません）",
     "item.masked": "[マスク済み]",
-    "item.other_site": "（{host}）"
+    "item.other_site": "（{host}）",
+
+    "picture.gone": "画像はこのコンピューターに残っていません",
+    "picture.later": "今は読み込めません。もう一度試す",
+    "picture.unread": "画像{n}枚、まだ同期されていません",
+    "picture.open": "画像を拡大（{of}枚中{n}枚目）：{name}",
+    "picture.open_moving": "アニメーション画像を拡大（{of}枚中{n}枚目）：{name}",
+    "picture.more": "残り{n}枚の画像を表示",
+    "picture.count": "{of}枚中{n}枚目",
+    "picture.previous": "前の画像",
+    "picture.next": "次の画像",
+    "picture.play": "再生",
+    "picture.stop": "停止",
+    "picture.close": "画像を閉じる"
   }
 };

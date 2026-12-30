@@ -312,8 +312,20 @@
     "item.no_comments": "沒有留言",
     "item.comments_gone": "沒有留言，或Orca 已不保留",
     "item.owner": "擁有者",
-    "item.images": "（附圖 {n} 張，未保存）",
     "item.masked": "[已遮蔽]",
-    "item.other_site": "（{host}）"
+    "item.other_site": "（{host}）",
+
+    "picture.gone": "圖片已不在這台電腦",
+    "picture.later": "現在讀不到，按一下再試",
+    "picture.unread": "附圖 {n} 張，尚未同步",
+    "picture.open": "放大圖片（第 {n} 張，共 {of} 張）：{name}",
+    "picture.open_moving": "放大動圖（第 {n} 張，共 {of} 張）：{name}",
+    "picture.more": "再顯示 {n} 張圖片",
+    "picture.count": "第 {n} 張，共 {of} 張",
+    "picture.previous": "上一張",
+    "picture.next": "下一張",
+    "picture.play": "播放",
+    "picture.stop": "停止",
+    "picture.close": "關閉大圖"
   }
 };

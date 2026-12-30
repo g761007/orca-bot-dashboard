@@ -21,7 +21,7 @@ const SELECTS = /^(wbot|wclosed|periodkind|trendmode|fbot|fproject|fstatus|pmore
 document.getElementById = (id) => {
   if (!byId(id)) {
     const box = document.createElement("div");
-    const el = document.createElement(SELECTS.test(id) ? "select" : id === "item" ? "dialog" : /^(theme|language|prev|next|today|itemclose|itemdone)$/.test(id) ? "button" : "div");
+    const el = document.createElement(SELECTS.test(id) ? "select" : /^(item|picture)$/.test(id) ? "dialog" : /^(theme|language|prev|next|today|itemclose|itemdone|picture(close|back|next|play))$/.test(id) ? "button" : "div");
     el.id = id;
     box.append(document.createElement("span"), el);
     byId("stage").append(box);
@@ -74,6 +74,7 @@ window.addEventListener("error", (e) => failures.push(`error: ${e.message}`));
 <script src="../static/wall.js"></script>
 <script src="../static/now.js"></script>
 <script src="../static/board.js"></script>
+<script src="../static/pictures.js"></script>
 <script src="../static/app.js"></script>
 <script>
 "use strict";
@@ -707,7 +708,7 @@ async function start(tab, project = "") {
     "a board that fails": () => ["board", { failed: true }],
   };
   const ITEMS = {
-    "all there": { links: [{ kind: null, url: null, label: "x" }, { kind: "pr", url: "https://x", label: "x", state: "open" }], events: [event("made", { to_status: "planned" }), event("status", { from_status: "paused" }), event("commented", { text: "see [已遮蔽]\n（附圖 2 張，未保存）" }), event("commented", { actor_kind: "owner", author: "擁有者", text: "[github.com](https://evil.example)" }), event("commented", { author: null })] },
+    "all there": { links: [{ kind: null, url: null, label: "x" }, { kind: "pr", url: "https://x", label: "x", state: "open" }], events: [event("made", { to_status: "planned" }), event("status", { from_status: "paused" }), event("commented", { id: "e3", text: "see [已遮蔽]", images: [{ name: "a [已遮蔽].png", type: "png", moving: false }, { name: "b.gif", type: "gif", moving: true }, { name: "c.png", type: null, moving: false }, { name: null, type: null, moving: false }, { name: "d.png", type: "png", moving: false }, { name: "e.png", type: "png", moving: false }] }), event("commented", { id: "e4", text: "", images: [], images_unread: 2 }), event("commented", { actor_kind: "owner", author: "擁有者", text: "[github.com](https://evil.example)" }), event("commented", { author: null })] },
     "partly gone": { description: null, done_means: null, links: null, events: [event("status", {})] },
     "not synced": { description: null, done_means: "", links: null, content_synced: 0 },
   };
@@ -717,7 +718,7 @@ async function start(tab, project = "") {
     look("title", document.title);
     let seen = 0;
     for (const el of document.querySelectorAll("#stage *")) {
-      if (el.closest(dialog.open ? "#languages" : "#languages, [id^=item]") || ![stage, null].includes(el.closest("[hidden]"))) continue; // the stage itself is hidden
+      if (el.closest(dialog.open ? "#languages" : "#languages, [id^=item], [id^=picture]") || ![stage, null].includes(el.closest("[hidden]"))) continue; // the stage itself is hidden
       seen += 1;
       for (const a of ["title", "aria-label", "data-label", "alt"]) if (el.hasAttribute(a)) look(a, el.getAttribute(a));
       for (const child of el.childNodes) if (child.nodeType === 3) look(el.tagName, child.data);
@@ -753,6 +754,164 @@ async function start(tab, project = "") {
       });
     }
   }
+  // ---- pictures in comments. Here the parts of the two windows stand inside them, as in index.html.
+  for (const [parent, ...ids] of [["itemreading", "itembody"], ["item", "itemclose", "itemreading"], ["picture", "picturecaption", "pictureclose", "picturestage", "pictureback", "pictureplay", "picturenext"]]) {
+    for (const id of ids) document.getElementById(parent).append(document.getElementById(id));
+  }
+  const reading = byId("itemreading");
+  // What is in sight is only known once it is drawn, and the browser says so only when it has nothing else to do.
+  const idle = (ms) => new Promise((done) => setTimeout(done, ms));
+  const drawn = async () => { for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame); await idle(60); await until(() => !open_("/api/picture").length); await idle(60); };
+  const image = (n, more = {}) => ({ name: `shot-${n}.png`, type: "png", moving: false, ...more });
+  const askedFor = () => requests.filter((r) => r.url.includes("/api/picture")).map((r) => [r.query.get("comment"), r.query.get("n"), r.query.get("play")].join(" "));
+  const thumbs = () => [...document.querySelectorAll("#itembody .thumb")];
+  const large = () => ({ open: viewer.open, src: byId("picturestage").querySelector("img")?.src ?? null, text: text("picturecaption"), stage: text("picturestage"), play: byId("pictureplay").hidden ? null : text("pictureplay") });
+  const key = (name) => { document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true })); return wait(); };
+  // comments: lists of images. answer: what the server says to each request for a picture.
+  async function withPictures(comments, answer = (r) => r.ok(picture), description = "", height = 3000) {
+    await start("overview"); stage.hidden = false; reading.style.cssText = `height:${height}px;overflow:auto`; reading.scrollTop = 0;
+    openItem(1); await wait();
+    answerAtOnce = (r) => { if (r.url.includes("/api/picture")) answer(r); };
+    open_("/api/item/1")[0].ok({ ...content(description), events: comments.map((images, i) => event("commented", { id: `e${i + 1}`, text: `Text ${i + 1}`, images, images_unread: 0 })) });
+    await drawn();
+  }
+  const leaveItem = async () => { answerAtOnce = null; dialog.close(); await wait(); await soon(20); stage.hidden = true; };
+  await check("pictures: four are shown, the others only after +N, and the focus goes on to the first new one", async () => {
+    await withPictures([[image(1)], [1, 2, 3, 4].map((n) => image(n)), Array.from({ length: 10 }, (_, n) => image(n))]);
+    const rows = () => [...document.querySelectorAll("#itembody .pictures")].map((row) => [row.querySelectorAll(".thumb:not(.rest)").length, row.querySelector(".rest")?.textContent ?? null]);
+    const got = [rows(), askedFor().length];
+    document.querySelector(".rest").click(); await drawn();
+    got.push(rows()[2], askedFor().length, document.activeElement.getAttribute("aria-label"), /未保存/.test(text("itembody")));
+    await leaveItem();
+    return same(got, [[[1, null], [4, null], [4, "+6"]], 9, [10, null], 15, "放大圖片（第 5 張，共 10 張）：shot-4.png", false]);
+  });
+  await check("pictures: only what is nearly in sight is loaded", async () => {
+    await withPictures(Array.from({ length: 12 }, () => [image(1)]), undefined, "long\n\n".repeat(200), 300);
+    const got = [askedFor().length];
+    for (const li of document.querySelectorAll(".comments>li")) li.style.minHeight = "250px";
+    document.querySelectorAll(".comments>li")[5].scrollIntoView(); await drawn();
+    got.push(askedFor().length > 0 && askedFor().length < 6); await leaveItem();
+    return same(got, [0, true]);
+  });
+  await check("pictures: one that is gone has its name, and nothing is asked for", async () => {
+    await withPictures([[image(1, { type: null }), image(2, { type: null, name: null }), image(3, { type: null, name: EVIL })]]);
+    const boxes = [...document.querySelectorAll(".nopicture")].map((b) => b.textContent), bad = document.querySelectorAll("#itembody img, #itembody script, #itembody iframe").length;
+    const got = [boxes, askedFor(), thumbs().length, bad]; await leaveItem();
+    return same(got, [["圖片已不在這台電腦shot-1.png", "圖片已不在這台電腦", `圖片已不在這台電腦${EVIL}`], [], 0, 0]);
+  });
+  await check("pictures: one that cannot be loaded or drawn never shows as a broken picture", async () => {
+    const answers = [(r) => r.ok({ error: { code: "not_found" } }, 404), (r) => r.ok(new Blob(["no picture"], { type: "image/png" }))];
+    await withPictures([[image(0), image(1), image(2)]], (r) => (answers[r.query.get("n")] ?? ((x) => x.ok(picture)))(r));
+    await until(() => document.querySelectorAll(".nopicture").length === 2);
+    const got = [[...document.querySelectorAll(".pictures>li")].map((li) => li.firstChild.className), document.querySelectorAll(".pictures img").length]; await leaveItem();
+    return same(got, [["nopicture", "nopicture", "thumb"], 1]);
+  });
+  await check("pictures: when the service or its database does not answer, none is called gone, and each can be tried again", async () => {
+    let down = true;
+    await withPictures([[image(0), image(1)]], (r) => (!down ? r.ok(picture) : r.query.get("n") === "0" ? r.ok({ error: { code: "db_not_read" } }, 503) : r.fail()));
+    const look = () => thumbs().map((b) => [b.querySelector(".later")?.textContent ?? null, b.querySelectorAll("img").length, b.getAttribute("aria-label")]);
+    const got = [look(), document.querySelectorAll(".nopicture").length], [first, second] = thumbs();
+    first.focus(); first.click(); await drawn(); got.push(look()[0], viewer.open, askedFor().length); // still down
+    down = false; first.click(); await drawn(); got.push(look()[0], viewer.open, document.activeElement === first, look()[1][0]);
+    second.click(); second.click(); await drawn(); got.push(look()[1].slice(0, 2), viewer.open, large().text); viewer.close(); await wait(); // the second click is one on the small picture again
+    first.click(); await wait(); got.push(large().text); await leaveItem();
+    const later = "現在讀不到，按一下再試", label = (n) => `放大圖片（第 ${n} 張，共 2 張）：shot-${n - 1}.png`;
+    return same(got, [[[later, 0, `${later} · shot-0.png`], [later, 0, `${later} · shot-1.png`]], 0, [later, 0, `${later} · shot-0.png`], false, 3,
+      [null, 1, label(1)], false, true, later, [null, 1], true, "shot-1.png第 2 張，共 2 張", "shot-0.png第 1 張，共 2 張"]);
+  });
+  await check("large picture: one that cannot be read right now can be tried again there", async () => {
+    let down = false;
+    await withPictures([[image(0), image(1, { moving: true, type: "gif" })]], (r) => (down ? r.ok({}, 503) : r.ok(picture)), "", 1);
+    down = true; thumbs()[0].click(); await wait(); await soon(20);
+    const got = [large().stage, large().src, byId("picturestage").querySelectorAll(".nopicture").length]; await key("ArrowRight"); await soon(20); got.push(large().stage, large().play);
+    down = false; byId("picturestage").querySelector("button").click(); await until(() => large().src);
+    got.push(large().stage, large().play, document.activeElement.id); await leaveItem();
+    return same(got, ["現在讀不到，按一下再試", null, 0, "現在讀不到，按一下再試", null, "", "播放", "pictureclose"]);
+  });
+  await check("large picture: when the small one turns out to be gone meanwhile, the focus goes back to its place", async () => {
+    const waiting = []; await start("overview"); stage.hidden = false; reading.style.cssText = "height:3000px;overflow:auto"; openItem(1); await wait();
+    answerAtOnce = (r) => { if (r.url.includes("/api/picture")) waiting.push(r); };
+    open_("/api/item/1")[0].ok({ ...content(""), events: [event("commented", { id: "e1", text: "x", images: [image(0), image(1)], images_unread: 0 })] });
+    await until(() => waiting.length === 2);
+    thumbs()[0].focus(); thumbs()[0].click(); await wait(); await soon(20);
+    for (const r of waiting) r.ok({ error: { code: "not_found" } }, 404);
+    await until(() => document.querySelectorAll("#itembody .nopicture").length === 2);
+    const got = [document.activeElement.id]; viewer.close(); await wait(); await soon(20);
+    got.push(document.activeElement === document.querySelector("#itembody .nopicture"), dialog.open); await leaveItem();
+    return same(got, ["pictureclose", true, true]);
+  });
+  await check("pictures: a long name of one that is gone is cut in the middle and keeps its ending", async () => {
+    const names = ["a-very-long-name-of-a-picture-2026-12-30.png", "a.png", "很長的檔案名稱很長的檔案名稱.jpeg", "no ending at all", "two  spaces .png", ".png", "x"];
+    await withPictures([names.map((name) => image(0, { type: null, name }))]); document.querySelector(".rest").click(); await drawn();
+    const got = [...document.querySelectorAll("#itembody .nopicture small")].map((s) => [s.textContent, s.title, s.lastChild.textContent]); await leaveItem();
+    return same(got, names.map((name, i) => [name, name, ["2-30.png", "a.png", "檔案名稱.jpeg", " all", "ces .png", ".png", "x"][i]]));
+  });
+  await check("pictures: the number of those that were not synced yet", async () => {
+    await start("overview"); openItem(1); await wait();
+    open_("/api/item/1")[0].ok({ ...content(""), events: [event("commented", { id: "e1", text: "Text", images: [], images_unread: 3 }), event("commented", { text: "of an older service" })] }); await wait();
+    const got = [...document.querySelectorAll(".comments>li")].map((li) => [...li.children].slice(1).map((c) => c.textContent)); dialog.close(); await wait();
+    return same(got, [["Text", "附圖 3 張，尚未同步"], ["of an older service"]]);
+  });
+  await check("large picture: names, numbers, arrows in a circle, and the way back to the small one", async () => {
+    await withPictures([[image(0), image(1, { type: null }), image(2)]]);
+    const small = thumbs()[1]; small.click(); await wait(); await soon(20);
+    const got = [large().text, large().src === small.querySelector("img").src, document.activeElement.id];
+    await key("ArrowRight"); got.push(large().text); await key("ArrowRight"); got.push(large().text, large().src, large().stage);
+    byId("pictureback").click(); await wait(); got.push(large().text);
+    viewer.close(); await wait(); await soon(20);
+    got.push(dialog.open, document.activeElement === small, askedFor().length); await leaveItem();
+    return same(got, ["shot-2.png第 3 張，共 3 張", true, "pictureclose", "shot-0.png第 1 張，共 3 張", "shot-1.png第 2 張，共 3 張", null, "圖片已不在這台電腦shot-1.png", "shot-0.png第 1 張，共 3 張", true, true, 2]);
+  });
+  await check("large picture: alone it has no arrows, and a hostile name stays text", async () => {
+    await withPictures([[image(0, { name: EVIL })]]); thumbs()[0].click(); await wait(); await soon(20);
+    await key("ArrowRight");
+    const got = [large().text, byId("pictureback").hidden, byId("picturenext").hidden, viewer.querySelectorAll("img").length, viewer.querySelector("img").alt, thumbs()[0].getAttribute("aria-label")]; await leaveItem();
+    return same(got, [`${EVIL}第 1 張，共 1 張`, true, true, 1, EVIL, `放大圖片（第 1 張，共 1 張）：${EVIL}`]);
+  });
+  await check("an animation moves only after Play, and stands still again after Stop, the arrows and closing", async () => {
+    await withPictures([[image(0, { name: "a.gif", type: "gif", moving: true }), image(1)]]);
+    const got = [document.querySelector(".moves").textContent, askedFor()];
+    thumbs()[0].click(); await wait(); await soon(20); const still = large().src; got.push(askedFor().length, large().play);
+    byId("pictureplay").click(); await until(() => large().src !== still); got.push(askedFor().at(-1), large().play);
+    byId("pictureplay").click(); await wait(); got.push(large().src === still, large().play);
+    byId("pictureplay").click(); await wait(); await key("ArrowRight"); got.push(large().play); await key("ArrowLeft"); got.push(large().src === still, large().play);
+    byId("pictureplay").click(); await wait(); viewer.close(); await wait(); await soon(20); got.push(viewer.querySelectorAll("img").length, thumbs()[0].querySelector("img").src === still);
+    thumbs()[0].click(); await wait(); await soon(20); got.push(large().src === still, large().play); await leaveItem();
+    return same(got, ["GIF", ["e1 0 ", "e1 1 "], 2, "播放", "e1 0 1", "停止", true, "播放", null, true, "播放", 0, true, true, "播放"]);
+  });
+  await check("an animation that cannot be played stays on its first frame", async () => {
+    await withPictures([[image(0, { type: "webp", moving: true })]], (r) => (r.query.get("play") ? r.fail() : r.ok(picture)));
+    thumbs()[0].click(); await wait(); await soon(20); const still = large().src;
+    byId("pictureplay").click(); await wait(); const got = [large().src === still, large().play, document.querySelector(".moves").textContent]; await leaveItem();
+    return same(got, [true, "播放", "WebP"]);
+  });
+  await check("the late news that an item was closed does not stop the pictures of the next one", async () => {
+    await withPictures([[image(0)]]); answerAtOnce = null; dialog.close(); openItem(1); await wait(); await idle(30);
+    answerAtOnce = (r) => { if (r.url.includes("/api/picture")) r.ok(picture); };
+    const stopped = picturesWanted.signal; open_("/api/item/1")[0].ok({ ...content(""), events: [event("commented", { id: "e1", text: "x", images: [image(0)], images_unread: 0 })] });
+    dialog.dispatchEvent(new Event("close")); await drawn();
+    const got = [stopped.aborted, document.querySelectorAll(".thumb img").length]; await leaveItem();
+    return same(got, [false, 1]);
+  });
+  await check("closing the item closes the large picture, stops loading and gives the memory back", async () => {
+    const real = URL.revokeObjectURL, freed = []; URL.revokeObjectURL = (url) => { freed.push(url); real.call(URL, url); };
+    await withPictures([[image(0), image(1)]], (r) => { if (r.query.get("n") === "0") r.ok(picture); }).catch(() => {});
+    const url = thumbs()[0].querySelector("img").src; thumbs()[0].click(); await wait();
+    const before = open_("/api/picture").length; await leaveItem();
+    const got = [before, viewer.open, open_("/api/picture").length, freed.includes(url), loadedPictures.size]; URL.revokeObjectURL = real;
+    return same(got, [1, false, 0, true, 0]);
+  });
+  for (const tag of ["en", "ja"]) {
+    await check(`${tag}: a large picture`, async () => {
+      await withPictures([[image(0, { type: "gif", moving: true }), image(1, { type: null })]]); choose(tag);
+      thumbs()[0].click(); await wait(); await soon(20); const bad = foreign(tag);
+      byId("pictureplay").click(); await wait(); bad.push(...foreign(tag)); await key("ArrowRight"); bad.push(...foreign(tag));
+      await leaveItem(); choose("zh-Hant-TW");
+      return [...new Set(bad)].join(" | ");
+    });
+  }
+  reading.style.cssText = "";
+
   await check("texts from outside do not get the language of the page", async () => {
     await start("overview"); choose("ja");
     state.view = { ...view({ items: [{ ...item(1, "Acorn"), title: "登入畫面" }, { ...item(2, "Acorn"), title: "ログイン画面" }, { ...item(3, "Acorn"), title: "Login" }] }) }; render();

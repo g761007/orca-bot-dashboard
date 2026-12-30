@@ -1,4 +1,5 @@
 """Copy Orca items, events and message metadata into the local SQLite store."""
+import copy
 import hashlib
 import json
 import sqlite3
@@ -7,7 +8,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
-from . import messages, store
+from . import messages, pictures, store
 from .messages import Problem
 from .orca_cli import RECENT_ITEMS, OrcaCli, OrcaError
 from .privacy import mask_text, pr_ref_parts, pr_url
@@ -15,6 +16,9 @@ from .privacy import mask_text, pr_ref_parts, pr_url
 OWNER_LABEL = "擁有者"  # as stored since the first version; the pages go by actor_kind and translate it
 RETRY_ALWAYS_MS = 2 * 3600000
 RETRY_EVERY = 8  # rounds, about two hours
+# Filling in the pictures of older comments. The page of a first start waits for it, so a slow Orca must not
+# keep it long: no more after so many timeouts, or after this time. The next sync goes on.
+PICTURES_TIMEOUT_S, PICTURES_TIMEOUTS, PICTURES_FOR_S = 15, 3, 30
 
 _lock = threading.Lock()  # held by a full sync
 _writing = threading.Lock()  # held by a full sync or a look at the newest items
@@ -113,7 +117,7 @@ def bot_ids(raw_items):
 def _comment_text(data):
     """The text of a comment, then the questions it lacks, then a line that counts its images.
 
-    That line is stored in Chinese; text.py leaves it out and the pages translate it.
+    That line is stored in Chinese; text.py leaves it out and the pages show the pictures instead.
     """
     parts = [data.get("text") or ""]
     ask = data.get("ask") if isinstance(data.get("ask"), dict) else {}
@@ -125,7 +129,7 @@ def _comment_text(data):
         opts = between.join(labels)
         parts.append("• %s%s" % (prompt, around % opts if opts else ""))
     if data.get("images"):
-        parts.append("（附圖 %d 張，未保存）" % len(data["images"]))
+        parts.append(pictures.LINE % len(data["images"]))
     return "\n".join(p for p in parts if p) or None
 
 
@@ -154,6 +158,7 @@ def parse_event(raw, bots_by_id=None):
         "to_status": to_s,
         "author": mask_text(author) if author else None,
         "text": mask_text(text) if text else None,
+        "images": pictures.parse(data.get("images")) if kind == "commented" else None,
     }
 
 
@@ -307,6 +312,54 @@ def _store_items(conn, cli, raw_items, started, errors, workers, round_number=No
     return len(need_events), events_added, incomplete
 
 
+def _fill_in_pictures(conn, cli, listed, round_number, log, workers):
+    """Ask Orca once for the pictures of comments that an older version stored without them.
+
+    listed: the numbers of all items that Orca has now. Each item is finished on its own, and what was
+    found stands in its comments, so the next sync asks only for the rest. An item that cannot be read
+    is no failure of the sync: nothing new is missing.
+    """
+    wanted = store.comments_without_pictures(conn)
+    if not wanted:
+        return
+    cli = copy.copy(cli)
+    cli.timeout = PICTURES_TIMEOUT_S
+    first = round_number % len(wanted)  # another one each time, so that a few slow items cannot block the others
+    numbers = [*wanted][first:] + [*wanted][:first]
+    end, timeouts, filled, refused = time.monotonic() + PICTURES_FOR_S, 0, 0, []
+
+    def fill_in(number, read, whole):
+        images = {}
+        for event_id, count in wanted[number]["comments"].items():
+            if event_id in read or whole:  # not in the whole history: it is gone from Orca
+                known = read.get(event_id)
+                images[event_id] = known if known and known != "[]" else pictures.unknown(count)
+        store.set_pictures(conn, number, images)
+        conn.commit()
+        return len(images)
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        while numbers and timeouts < PICTURES_TIMEOUTS and time.monotonic() < end:
+            some, numbers = numbers[:workers], numbers[workers:]
+            for number, future in [(n, pool.submit(_fetch_events, cli, n, None, None)) for n in some]:
+                try:
+                    read = {e["event_id"]: e["images"] for e in future.result()}
+                except Exception as e:  # OrcaError, or an answer of another shape
+                    code = getattr(e, "code", None)
+                    timeouts += code == "orca_timeout"
+                    if number not in listed and code in ("orca_failed", "orca_error"):
+                        refused.append(number)
+                else:
+                    filled += fill_in(number, read, number not in listed or wanted[number]["last_event_id"] in read)
+    if refused:  # Orca removed these items, unless it is just closing and refuses everything
+        try:
+            cli.bots()
+        except OrcaError:
+            refused = []
+        filled += sum(fill_in(number, {}, True) for number in refused)
+    log("pictures: looked up for %d of %d older comments" % (filled, sum(len(i["comments"]) for i in wanted.values())))
+
+
 def _run(conn, cli, log, workers):
     started = now_ms()
     sync_id = store.start_sync(conn, started)
@@ -340,6 +393,7 @@ def _run(conn, cli, log, workers):
             messages_seen += 1
         conn.commit()
         log("messages: %d" % messages_seen)
+        _fill_in_pictures(conn, cli, {int(raw["number"]) for raw in raw_items}, sync_id, log, workers)
     except OrcaError as e:
         errors.append(e)
     except Exception as e:  # keep the service alive; record the failure

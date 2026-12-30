@@ -99,9 +99,8 @@ function calendarWeek(first, last) {
 // drawn with Japanese characters, or the other way round, because of the language of the page.
 const textLanguage = (text) => (/[ぁ-ゖァ-ヺｦ-ﾝ]/.test(text) ? "ja" : "");
 
-// What sync.py and privacy.py wrote into such a text in place of something else.
-const ownText = (text) => String(text ?? "").replaceAll("[已遮蔽]", () => t("item.masked"))
-  .replace(/^（附圖 (\d+) 張，未保存）$(?![^])/m, (_, n) => t("item.images", { n: +n })); // always the last line
+// What privacy.py wrote into such a text in place of something else.
+const ownText = (text) => String(text ?? "").replaceAll("[已遮蔽]", () => t("item.masked"));
 const own = (text) => `<span lang="${textLanguage(text)}">${esc(ownText(text))}</span>`;
 
 const NO_PROJECT = "未分類"; // what the server calls the group of items without a project, in every language

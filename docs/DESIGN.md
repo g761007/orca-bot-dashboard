@@ -80,7 +80,7 @@ Titles, notes, comments and names are never translated, and nobody says which la
 - A text with kana has `lang="ja"`, because only Japanese uses kana.
 - Any other text has `lang=""`, "not known". On the Chinese page it has the same fonts as the page. On the English and the Japanese page no Chinese or Japanese font is named for it, so the system picks one, in the order of the reader's own languages.
 
-A few things inside these texts were written by this program: `[已遮蔽]` for a masked value, the last line that counts the images of a comment, and 擁有者 for the owner. They are stored in Chinese and shown in the language of the page. The group of items without a project is called 未分類 in the data and in addresses, whatever the page shows.
+A few things inside these texts were written by this program: `[已遮蔽]` for a masked value and 擁有者 for the owner. They are stored in Chinese and shown in the language of the page. The line that counts the pictures of a comment is stored in Chinese, too, for older versions; the page shows the pictures instead. The group of items without a project is called 未分類 in the data and in addresses, whatever the page shows.
 
 What picks a sentence, a question or a project out of these texts (`dashboard/text.py`, `dashboard/projects.py`) works for all three languages, whatever the page speaks.
 
@@ -111,6 +111,18 @@ The page asks the server for news every 10 seconds, only while it is visible. Th
 **Single project.** One project from plan to outcome. The title of a card opens the item; links to pull requests and other projects are separate. At 900 px and below the columns are stacked; a little above that the columns scroll sideways, not the page.
 
 **Item.** A native dialog, up to 860 px or 92 % wide and 88 % high, that scrolls inside. It opens with the focus on its close button and closes with Escape, the buttons or a click beside it. The focus then returns to where it was. Not synced yet, No longer in Orca and (not filled in) are three different things.
+
+Pictures stand below the text of their comment:
+
+- **Small ones** in rows of five, three on a phone, cut from the top. Four are shown, then "+N". Only what is nearly in sight is loaded.
+- **The large view** is a second dialog above the item window. Arrows and the arrow keys go round the pictures of the same comment. It shows the name and "2 of 5". Escape, the button or a click beside it closes only this view, and the focus returns to the small picture.
+- **Animations** can flash, so they never start by themselves. The server sends only their first frame, marked GIF, APNG or WebP; the moving file is asked for when somebody presses Play. Every GIF has that button, also one with a single frame.
+- **A picture that is gone,** too large to show or no picture says "No longer on this computer", with its name. A long name is cut in the middle and keeps its ending. There is never a broken image.
+- **When the service or its database does not answer,** the picture is not called gone: its place says that it cannot be read right now, and a click tries again.
+- On a phone the buttons of the large view are at least 44 × 44 px.
+- The page asks with `/api/picture?item=…&comment=…&n=…` and never learns where a file is. `dashboard/pictures.py` says what is stored and which files are allowed. Whether an item can be seen is decided in one place for its texts and its pictures (`_item` in `dashboard/server.py`).
+- When the text of a comment or a status note names a file in Orca's folder by its whole path, every page shows only the name of the file. The stored text keeps the path, and other paths stay as they are.
+- Text inside a picture is not masked.
 
 ## Faces
 

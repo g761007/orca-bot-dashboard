@@ -550,7 +550,7 @@ function ownNode(tag, cls, text) {
   return n;
 }
 
-const missing = (key) => node("div", "unknown", t(key));
+const missing = (key, values) => node("div", "unknown", t(key, values));
 const absent = (synced) => missing(synced ? "item.gone" : "item.not_synced");
 const textOr = (text, synced) => (text == null ? absent(synced) : text === "" ? missing("item.not_filled_in") : richText(text));
 const authorNode = (tag, e) => (e.actor_kind === "owner" ? node(tag, null, t("item.owner")) : e.author ? ownNode(tag, null, e.author) : node(tag, null, t("common.unknown")));
@@ -604,7 +604,11 @@ function renderItemBody(c) {
     const li = node("li");
     const head = node("div", "who");
     head.append(authorNode("b", e), node("time", null, fmtDateTime(e.at)));
-    li.append(head, e.text == null ? missing("item.gone") : richText(e.text));
+    li.append(head);
+    if (e.text == null) li.append(missing("item.gone"));
+    else if (e.text || !e.images?.length) li.append(richText(e.text));
+    if (e.images_unread) li.append(missing("picture.unread", { n: e.images_unread }));
+    if (e.images?.length) li.append(commentPictures(e));
     cl.append(li);
   }
   body.append(section(t("item.comments", { n: comments.length }), comments.length ? cl : missing(partial ? "item.comments_gone" : "item.no_comments")));
@@ -618,6 +622,7 @@ async function openItem(n) {
   const mine = ++itemRequests;
   if (!dialog.open) { lastFocus = document.activeElement; dialog.showModal(); }
   history.replaceState(null, "", `#item-${n}`);
+  forgetPictures();
   shownItem = { row, content: null, failed: false };
   renderItem();
   $("itemclose").focus();
@@ -651,6 +656,7 @@ function renderItemContent() {
 for (const id of ["itemclose", "itemdone"]) $(id).onclick = () => dialog.close();
 dialog.addEventListener("click", (e) => { if (e.target === dialog) dialog.close(); }); // backdrop
 dialog.addEventListener("close", () => {
+  if (!dialog.open) forgetPictures(); // this comes late: another item may be open already, which did it itself
   if (location.hash.startsWith("#item-")) history.replaceState(null, "", location.pathname + location.search);
   if (lastFocus?.isConnected) lastFocus.focus();
   else focusKey(lastFocus?.dataset.fk); // the page was redrawn meanwhile
@@ -664,6 +670,7 @@ window.addEventListener("hashchange", openFromHash);
 applyWords();
 applyTheme();
 setUpLanguageMenu(switchLanguage);
+setUpPictures();
 $("theme").onclick = switchTheme;
 renderSyncLine();
 showPane();

@@ -73,7 +73,7 @@ An item is **Planned**, **In progress**, **Waiting**, **Needs you**, **Done** or
 - **Last 7 days** counts the status changes and comments of your bots per day, in total and per bot.
 - Below are messages that were not delivered at the last sync, open items without any activity for 72 hours, items per project and per bot, and created and closed items over time.
 - Open items always show the last successful sync. The **period** (day, week or month) only changes what was created, done and canceled, and the trend.
-- Click a number to filter the list at the bottom. Click an item to read its description, definition of done, links, status history and comments. `#item-<number>` in the address opens that item directly.
+- Click a number to filter the list at the bottom. Click an item to read its description, definition of done, links, status history and comments with their pictures. `#item-<number>` in the address opens that item directly.
 - The charts never guess: a day without complete data is a gap or a dash (—), not 0. That is the case before your first item, after the last successful sync, and where Orca had already removed something before the dashboard saw it.
 - Text is shown with a safe subset of Markdown. HTML stays plain text, and only `http://` and `https://` addresses become links. When the text of a link looks like the address of another site, the real one is shown beside it.
 - "Unknown" means the data is not enough to tell. Nothing is estimated.
@@ -143,17 +143,19 @@ Cedar =
 
 ## Privacy
 
-- **What is stored:** `data/dashboard.sqlite3` holds the bots' names, and for each item its title, description, definition of done, links, pull request references, status history with notes, and comments. For messages between bots it holds only sender, receiver, type and times, never the subject or the text. Images in comments are only counted. It also keeps the time and result of each sync.
+- **What is stored:** `data/dashboard.sqlite3` holds the bots' names, and for each item its title, description, definition of done, links, pull request references, status history with notes, and comments. For messages between bots it holds only sender, receiver, type and times, never the subject or the text. Of a picture in a comment it holds the file name, the size and where the file is inside Orca's folder. It also keeps the time and result of each sync.
 - **Kept on purpose:** nothing is deleted from this file, so items and comments stay readable here after Orca has removed them.
 - **Masked before storing:** home folder names in paths, UUIDs, Orca session and message ids, commit hashes and mail addresses. Also keys and passwords in the shapes below. When a new version knows more shapes, it masks what is already stored once more at its first start. It then writes the database file anew, so that the replaced text does not stay in unused parts of it. If that fails, for example because the disk is full or another program has the database open, the log says what to run by hand.
   - private key blocks (PEM), JWT, `Bearer …`, passwords in addresses such as `postgres://user:…@host`
   - keys of OpenAI, Anthropic, GitHub, GitLab, AWS, Google, Stripe, Slack, npm, PyPI, Hugging Face, Linear, Notion, SendGrid and Telegram, and Slack and Discord webhooks
   - named values that look like a secret, such as `password=…`, `secret: …`, `api_key = …`, `--password …` or `password is …`
 - **Do not put keys or passwords into items all the same.** Masking works by pattern and misses, for example, a password without any digit. If one got into an item, replace it: deleting it in Orca does not delete it here. Project names, repository names and everything else in the text are stored as they are.
+- **Pictures in comments are not masked.** Whatever can be read in a screenshot can be read here, too. The files stay in Orca's own folder (`~/Library/Application Support/orca/agent-session-attachments`) and are read from there each time, never copied or changed. A picture that Orca has deleted is gone here as well. Only PNG, JPEG, GIF and WebP up to 20 MB and 40 megapixels are shown, with no side longer than 20,000 pixels.
+- **Where a picture is inside Orca's folder is stored unmasked,** because it is needed to find the file. It holds part of an Orca chat id. It is never sent to a page.
 - **Your pictures:** files in `avatars/` are only read, never changed, copied or sent anywhere.
 - **In the browser:** the page itself stores only your choice of a language, and of light or dark while it differs from your system. Your browser's history keeps the addresses and titles of the pages, and the address of a single project holds its name. If your browser syncs its history, that goes to your other devices too.
 - **It stays on this computer:** the dashboard sends nothing over the network. It runs the local `orca` command with read commands only (`bot list`, `bot chats`, `bot item list`, `bot item show`, `orchestration inbox`), and the pages load nothing from other sites. Links to pull requests open GitHub when you click them.
-- **Who can open it:** it listens on `127.0.0.1` only, so other computers cannot reach it. Other websites that you open cannot read the pages, start a sync in the background or show the dashboard inside themselves. There is no login: while it runs, every account on this computer can open the pages. The database can only be read by your own account (file mode 0600), but it is not encrypted.
+- **Who can open it:** it listens on `127.0.0.1` only, so other computers cannot reach it. Other websites that you open cannot read the pages, start a sync in the background or show the dashboard inside themselves. There is no login: while it runs, every account on this computer can open the pages, with the pictures in comments. The database can only be read by your own account (file mode 0600), but it is not encrypted.
 - **How to delete it:** stop the dashboard and delete the `data/` folder (or the file you chose with `DB`, together with the `-wal` and `-shm` files beside it). The next sync only brings back what Orca still has.
 
 `data/`, `projects.ini` and `avatars/` are ignored by Git.
