@@ -548,6 +548,59 @@ class RecognisedTest(Site):
         doc["projects"][1]["into"] = "p1"  # merged on the settings page as well, so there is no doubt
         self.assertEqual(self.shown("Fern = fern-app, Moss, moss-app\n", doc)[0], list(SHOWN))
 
+    def says(self, word, doc, ini="Fern = fern-app\nMoss = moss-app\n"):
+        """Whether item 12 is still there when its description has this word."""
+        conn = sqlite3.connect(self.db)
+        with conn:
+            conn.execute("UPDATE items SET description=? WHERE number=12", ("as in %s, please" % word,))
+        conn.close()
+        return 12 in self.shown(ini, doc)[0]
+
+    def test_an_earlier_name_is_as_visible_as_its_project(self):
+        doc = chosen()
+        for n, name in ((0, "bracken"), (2, "thistle"), (3, "nettle")):
+            doc["projects"][n]["names"].append(name)
+        self.assertEqual([self.says(w, doc) for w in ("Bracken", "Thistle", "Nettle", MARK + "alias")], [True, False, False, False])
+        doc["views"][0]["hidden"].append("p2")  # Moss
+        self.assertFalse(self.says("moss-app", doc, "Fern = fern-app\nMoss =\n"))
+
+    def test_an_earlier_name_of_two_projects_needs_both(self):
+        for other, visible_ in ((1, True), (2, False)):
+            for first, second in ((0, other), (other, 0)):  # whichever comes first in the file
+                doc = chosen()
+                for n in (first, second):
+                    doc["projects"][n]["names"].append("bracken")
+                doc["projects"] = [doc["projects"][n] for n in (first, second, *({0, 1, 2, 3} - {first, second}))]
+                self.assertEqual(self.says("Bracken", doc), visible_, (first, second))
+
+    def test_an_earlier_name_goes_with_the_project_it_was_merged_into(self):
+        for source, target, visible_ in ((1, "p3", False), (2, "p2", True), (3, "p2", True)):
+            doc = chosen()
+            doc["projects"][source]["names"].append("bracken")
+            doc["projects"][source]["into"] = target
+            self.assertEqual(self.says("Bracken", doc), visible_, (source, target))
+
+    def test_an_alias_that_moved_belongs_to_where_it_is_now(self):
+        doc = chosen()
+        doc["projects"][0]["names"].append("bracken")
+        ini = "Fern = fern-app%s\nMoss = moss-app\n%sproject = %salias%s\n"
+        self.assertTrue(self.says("Bracken", doc, ini % (", Bracken", MARK, MARK, "")))
+        self.assertFalse(self.says("Bracken", doc, ini % ("", MARK, MARK, ", Bracken")))
+        doc["projects"][2]["names"].append("bracken")  # and it left both later
+        self.assertFalse(self.says("Bracken", doc, ini % ("", MARK, MARK, "")))
+
+    def test_an_earlier_name_of_a_project_in_doubt_is_hidden(self):
+        doc = chosen()
+        doc["projects"][1]["names"].append("bracken")
+        self.assertTrue(self.says("Bracken", doc))
+        self.assertFalse(self.says("Bracken", doc, "Fern = fern-app\nMoss = moss-app, %srepo\n" % MARK))
+        self.assertTrue(self.says("Bracken", doc, "Fern = fern-app\nOak = Moss\n"))
+        self.assertFalse(self.says("Bracken", doc, "Fern = fern-app\nOak = Moss, %srepo\n" % MARK))
+
+    def test_an_earlier_name_that_is_a_repository_is_a_new_project(self):
+        """Item 3 belongs only to moss-app, by its pull request, so that is a project of its own now. Nothing does to fern-app."""
+        self.assertEqual([self.says(w, chosen(), "Fern =\nMoss =\n") for w in ("moss-app", "fern-app")], [False, True])
+
     def test_a_source_that_is_an_alias_as_well_and_comes_first_in_the_file(self):
         """Merged on the settings page, and then written into projects.ini, too."""
         doc = chosen()

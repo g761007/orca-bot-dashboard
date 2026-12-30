@@ -123,9 +123,14 @@ class ShownProjects:
         """
         found = {it["number"]: self._map.classify(it.get("title"), it.get("pr_refs")) for it in items}
         known = {n: self._is_shown(p) for p in self._map.names for n in self._map.aliases(p)}
-        for n in itertools.chain(*(r["names"] for r in self._records.values()), *found.values()):
-            if n != projects.UNCATEGORIZED:
-                known.setdefault(n.lower(), self._is_shown(n))
+        # A name that is not in projects.ini now goes with the projects in the settings that had it, as these are
+        # called now, and with the repository that is called so. It is shown only when all of them are.
+        others = {}
+        for n, project in itertools.chain(((n, self._map.owner(r["name"]) or r["name"]) for r in self._records.values() for n in r["names"]),
+                                          ((n, n) for n in itertools.chain(*found.values()))):
+            if n.lower() not in known and n != projects.UNCATEGORIZED:
+                others.setdefault(n.lower(), []).append(self._is_shown(project))
+        known.update({n: all(yes) for n, yes in others.items()})
         shown, hidden = ([names.Name(n) for n, yes in known.items() if yes is wanted] for wanted in (True, False))
         folders, left_out = names.common_folders(links, found), {}
         clean = names.without_anywhere(folders)
