@@ -24,16 +24,34 @@ _LINE_RE = re.compile(r"\n?（附圖 (\d{1,4}) 張，未保存）\Z")
 
 
 # --- what the sync stores -----------------------------------------------------
+def _name(name):
+    return name.encode("utf-8", "replace").decode() if isinstance(name, str) else None  # half a character breaks an answer
+
+
 def parse(images):
     """[{file, name, bytes}] as JSON. file is the place in Orca's folder, or None for a file elsewhere."""
     prefix, out = os.path.join(HOME, *FOLDER, ""), []
     for image in images if isinstance(images, list) else []:
         image = image if isinstance(image, dict) else {}
-        path, name, size = image.get("path"), image.get("name"), image.get("bytes")
+        path, name, size = image.get("path"), _name(image.get("name")), image.get("bytes")
         file = path[len(prefix):] if isinstance(path, str) and path.startswith(prefix) else None
         out.append({"file": file if _parts(file) else None, "bytes": size if type(size) is int else None,
-                    "name": mask_text(name.encode("utf-8", "replace").decode()) if isinstance(name, str) else None})
+                    "name": name and mask_text(name)})
     return json.dumps(out)
+
+
+def stored(images):
+    """What parse() wrote, as a list, or None when Orca was not asked yet. In a damaged database it can be
+    anything. What makes no sense counts as no pictures, so that the item can still be shown."""
+    if images is None:
+        return None
+    try:
+        images = json.loads(images)
+    except (ValueError, RecursionError):
+        return []
+    if not isinstance(images, list) or not all(isinstance(image, dict) for image in images):
+        return []
+    return [dict(image, name=_name(image.get("name"))) for image in images]
 
 
 def unknown(count):

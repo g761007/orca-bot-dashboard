@@ -153,10 +153,9 @@ class StoreTest(Case):
 class OlderCommentsTest(Case):
     """A database of the version before, which stored only the number of pictures."""
 
-    def older(self, *numbers):
+    def older(self):
         with self.conn() as conn:
             conn.execute("ALTER TABLE events DROP COLUMN images")
-            conn.execute("ALTER TABLE items DROP COLUMN pictures_tried_at")
 
     def test_they_get_their_pictures_once(self):
         orca = together(self.cli([self.put("a.png", PNG)], None), self.cli(None, item=2), self.cli([self.put("b.png", PNG)], item=3))
@@ -165,7 +164,7 @@ class OlderCommentsTest(Case):
         self.older()
         orca.event_calls.clear()
         self.sync(orca)
-        self.assertEqual(orca.event_calls, [(1, None), (3, None)])  # not item 2, which has none
+        self.assertEqual(sorted(orca.event_calls), [(1, None), (3, None)])  # not item 2, which has none
         self.assertEqual([self.stored(1)[0], self.stored(3)], [want[0][0], want[2]])
         self.assertIn("pictures: looked up for 2 of 2 older comments", self.log)
         orca.event_calls.clear()
@@ -186,37 +185,110 @@ class OlderCommentsTest(Case):
 
         with mock.patch.object(store, "set_pictures", killed), self.assertRaises(KeyboardInterrupt):
             sync.run_sync(self.db, cli=orca, log=self.log.append, workers=1)
-        self.assertEqual(done, [1])
+        self.assertEqual(len(done), 1)
         orca.event_calls.clear()
         self.sync(orca)
-        self.assertEqual(orca.event_calls, [(2, None), (3, None)])
+        self.assertEqual(sorted(orca.event_calls), [(n, None) for n in (1, 2, 3) if n not in done])
         self.assertEqual([self.stored(n)[0][0]["file"] for n in (1, 2, 3)], ["chat/1.png", "chat/2.png", "chat/3.png"])
 
-    def test_an_item_that_cannot_be_read_stops_nothing_and_is_not_asked_for_ever(self):
-        orca = together(self.cli([self.put("a.png", PNG)]), self.cli([self.put("b.png", PNG)], item=2))
-        self.sync(orca)
-        self.older()
-        real, now = orca.events, sync.now_ms()
+    def failing(self, orca, codes):
+        """An Orca that cannot show some items: {number: code of the error}."""
+        real = orca.events
 
         def events(number, after=None):
             found = real(number, after)
-            if number == 1:
-                raise OrcaError("orca_timeout", command="bot")
+            if number in codes:
+                raise OrcaError(codes[number], command="bot item show", exit=1)
             return found
 
         orca.events = events
-        asked = []
-        for minutes in [0, 15, 90] + [180 + 15 * n for n in range(16)]:
-            orca.event_calls.clear()
-            with mock.patch.object(sync, "now_ms", lambda: now + minutes * 60000):
-                self.sync(orca)  # and the sync counts as a good one
-            asked.append([n for n, _ in orca.event_calls])
-        self.assertEqual(asked[:3], [[1, 2], [1], [1]])
-        self.assertEqual(sum(map(len, asked[3:])), 2)  # every eighth round
-        self.assertEqual(self.stored(2)[0][0]["file"], "chat/b.png")
-        self.assertEqual(self.stored(1), [None])
-        with self.conn() as conn:  # the history itself is complete, so no chart gets a gap
-            self.assertEqual(store.item_sync_state(conn, 1)["events_complete"], 1)
+        return orca
+
+    def asked(self, orca):
+        """Which items the next sync asks for."""
+        orca.event_calls.clear()
+        self.sync(orca)  # which counts as a good one
+        return sorted(n for n, _ in orca.event_calls)
+
+    def test_an_item_that_cannot_be_read_stops_nothing(self):
+        for code in ("orca_timeout", "orca_failed", "orca_not_json"):
+            with self.subTest(code=code):
+                orca = together(self.cli([self.put("a.png", PNG)]), self.cli([self.put("b.png", PNG)], item=2))
+                self.sync(orca)
+                self.older()
+                codes = {1: code}
+                self.failing(orca, codes)
+                self.assertEqual([self.asked(orca) for _ in range(3)], [[1, 2], [1], [1]])
+                self.assertEqual((self.stored(1), self.stored(2)[0][0]["file"]), ([None], "chat/b.png"))
+                with self.conn() as conn:  # the history itself is complete, so no chart gets a gap
+                    self.assertEqual(store.item_sync_state(conn, 1)["events_complete"], 1)
+                codes.clear()
+                self.assertEqual([self.asked(orca), self.asked(orca)], [[1], []])
+                self.assertEqual(self.stored(1)[0][0]["file"], "chat/a.png")
+
+    def test_an_item_that_orca_has_removed_is_settled_at_once(self):
+        """Neither "not synced yet" for ever, nor asked for again and again."""
+        for code in ("orca_failed", "orca_error", None):  # None: it answers with an empty history
+            with self.subTest(code=code):
+                orca = together(self.cli([self.put("a.png", PNG)] * 2), self.cli([self.put("b.png", PNG)], item=2))
+                self.sync(orca)
+                self.older()
+                del orca.items_by_bot["Nova"][0], orca.events_by_item[1]
+                self.failing(orca, {1: code} if code else {})
+                self.assertEqual([self.asked(orca), self.asked(orca)], [[1, 2], []])
+                self.assertEqual(self.stored(1), [[{"file": None, "bytes": None, "name": None}] * 2])
+                self.assertEqual(self.stored(2)[0][0]["file"], "chat/b.png")
+
+    def test_what_does_not_prove_that_an_item_was_removed(self):
+        orca = self.cli([self.put("a.png", PNG)])
+        self.sync(orca)
+        self.older()
+        orca.items_by_bot["Nova"] = []
+        real, codes = orca.bots, {1: "orca_timeout"}
+        self.failing(orca, codes)
+        self.assertEqual((self.asked(orca), self.stored()), ([1], [None]))  # only slow
+        codes[1], calls = "orca_failed", []
+
+        def closing():  # Orca answers at the start of the sync, and then no more
+            calls.append(1)
+            if len(calls) > 1:
+                raise OrcaError("orca_failed", command="bot list", exit=1)
+            return real()
+
+        with mock.patch.object(orca, "bots", closing):
+            self.assertEqual((self.asked(orca), self.stored(), len(calls)), ([1], [None], 2))
+        codes.clear()  # the list does not have it, but it can still be read, as with a bot that was removed
+        self.assertEqual((self.asked(orca), self.stored()[0][0]["file"]), ([1], "chat/a.png"))
+
+    def test_a_slow_orca_does_not_keep_the_sync_long(self):
+        orca = together(*(self.cli([self.put("%d.png" % n, PNG)], item=n) for n in range(1, 21)))
+        self.sync(orca)
+        self.older()
+        codes = dict.fromkeys(range(1, 21), "orca_timeout")
+        self.failing(orca, codes)
+        self.assertEqual(len(self.asked(orca)), sync.PICTURES_TIMEOUTS)
+        for n in range(1, 21):
+            self.assertEqual(self.stored(n), [None])
+        for n in range(6, 21):  # five of them stay slow, more than are tried at once
+            del codes[n]
+        for _ in range(20):
+            self.assertLessEqual(len(self.asked(orca)), 20)
+        self.assertEqual([n for n in range(1, 21) if self.stored(n) == [None]], [1, 2, 3, 4, 5])
+
+    def test_it_stops_after_a_while_also_without_a_timeout(self):
+        orca = together(*(self.cli([self.put("%d.png" % n, PNG)], item=n) for n in range(1, 6)))
+        self.sync(orca)
+        self.older()
+        clock, real, limits = [0], sync._fetch_events, []
+
+        def slow(cli, number, *rest):
+            clock[0] += sync.PICTURES_FOR_S / 2
+            limits.append(cli.timeout)
+            return real(cli, number, *rest)
+
+        with mock.patch.object(sync, "_fetch_events", slow), mock.patch.object(sync.time, "monotonic", lambda: clock[0]):
+            self.assertEqual([len(self.asked(orca)) for _ in range(4)], [2, 2, 1, 0])
+        self.assertEqual(set(limits), {sync.PICTURES_TIMEOUT_S})  # a single answer is not waited for as long as in the rest of the sync
 
     def test_a_comment_that_orca_no_longer_has(self):
         both = self.cli([self.put("a.png", PNG)] * 2, [self.put("b.png", PNG)])
@@ -459,6 +531,26 @@ class ServedTest(Case):
         os.remove(image["path"])
         self.refused("gone")
         self.assertEqual(self.shown(), [{"name": "a.png", "type": None, "moving": False}])
+
+    def test_a_damaged_list_of_pictures_breaks_no_page(self):
+        """The overview and the board read the comments, too, for the question to the owner."""
+        cli = self.cli([self.put("a.png", PNG)])
+        cli.items_by_bot["Nova"][0]["status"] = "needs_you"
+        cli.events_by_item[1][1:1] = [raw_event("e100b", "status", 1001, {"from": "planned", "to": "needs_you"})]
+        self.sync(cli)
+        for damaged in ("[1", "", "x", '["x"]', "[null]", "5", "null", '{"a":1}', "[" * 200000, '[{"file":', b"\xff\xfe"):
+            with self.subTest(damaged=damaged[:12]):
+                with self.conn() as conn:
+                    conn.execute("UPDATE events SET images=? WHERE event_id='e101'", (damaged,))
+                for path in ("/api/view", "/api/wall", "/api/board?name=%E6%9C%AA%E5%88%86%E9%A1%9E", "/api/item/1"):
+                    status, _, body = self.request(path)
+                    self.assertEqual((status, b"Text 1" in body), (200, path != "/api/wall"), path)
+                self.assertEqual(self.shown(), [])
+                self.refused("damaged")
+        with self.conn() as conn:
+            conn.execute("""UPDATE events SET images='[{"name": "\\ud800.png", "file": 5}, {}]' WHERE event_id='e101'""")
+        self.assertEqual([i["name"] for i in self.shown()], ["?.png", None])
+        self.assertEqual(self.request("/api/view")[0], 200)
 
     def test_size_limit(self):
         self.assertGreater(pictures.MAX_BYTES, 7.2 * 1024 * 1024)  # the largest one seen so far
