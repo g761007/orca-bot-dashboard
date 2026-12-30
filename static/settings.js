@@ -617,7 +617,7 @@ function confirmMerge(ids, from, into, change, { before, after, changes }) {
     title: tHtml("settings.merge"), action: tHtml("settings.merge_yes"), back: () => chooseMerge(ids, into),
     body: `<h3 tabindex="-1" data-start>${own(nameOf(from))} → ${own(nameOf(into))}</h3>` +
       `<p class="notice">${items(n(before, from))} + ${items(n(before, into))}${twice ? ` − ${tHtml("settings.twice", { n: twice })}` : ""} = <b>${items(total)}</b></p>` +
-      `<p class="hint">${tHtml("settings.merge_everywhere", { project: nameOf(into) })} ${tHtml("settings.merge_names", { project: nameOf(from) })}</p>${changesList(effectsHtml(changes, hiding))}`,
+      `<p class="hint">${tHtml("settings.merge_everywhere", { project: nameOf(into) })}${tHtml("settings.merge_names", { project: nameOf(from) })}</p>${changesList(effectsHtml(changes, hiding))}`,
     async done() {
       const problem = await save(change);
       if (!problem) { state.picked.clear(); returnTo = `unfold|${into}`; }
@@ -637,7 +637,7 @@ function separate(id) {
       if (!asked()) return null;
       const n = (count, x) => tHtml("settings.items", { n: count.projects[x] ?? 0 });
       const group = state.doc.groups.find((g) => g.id === p.group)?.name ?? t("settings.no_group");
-      const stay = state.doc.projects.some((x) => x.into === into && x.id !== id) ? ` ${tHtml("settings.separate_others", { project: nameOf(into) })}` : "";
+      const stay = state.doc.projects.some((x) => x.into === into && x.id !== id) ? tHtml("settings.separate_others", { project: nameOf(into) }) : "";
       openDialog({
         title, action: tHtml("settings.separate"),
         body: `<p class="notice" tabindex="-1" data-start>${own(nameOf(into))} ${n(answer.before, into)} → ${own(nameOf(into))} <b>${n(answer.after, into)}</b>${tHtml("common.names")}${own(nameOf(id))} <b>${n(answer.after, id)}</b></p>` +
